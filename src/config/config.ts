@@ -1,3 +1,5 @@
+import { AsyncCache } from "../shared/async-cache";
+import { managePreview } from "./preview-lifecycle";
 import "./style.css";
 import style1Ornaments from "../assets/ui/speech-bubble-style-1-ornaments.png";
 import style2Ornaments from "../assets/ui/speech-bubble-style-2-ornaments.png";
@@ -88,7 +90,7 @@ Keep the wooden fish in the same position in all frames. Keep the mallet aligned
 
 const STUDIO_REFINE_URL = "https://studio.lingopet.xyz";
 
-const EMPTY_PETS_IMAGE = new URL("./empty-pets.png", import.meta.url).href;
+const EMPTY_PETS_IMAGE = new URL("./empty-pets.webp", import.meta.url).href;
 
 const LS_PET_ASSETS_VERSION = "pet_assets_version";
 const PET_WINDOW_STATE_CHANGED_EVENT = "pet-window-state-changed";
@@ -154,6 +156,7 @@ const LS_CODEX_MONITOR_ENABLED = "pet_codex_monitor_enabled";
 const LS_KEYBOARD_COMPANION_ENABLED = "pet_keyboard_companion_enabled";
 const LS_SALARY_SETTINGS = "pet_salary_settings";
 const LS_MANAGER_REQUESTED_SECTION = "pet_manager_requested_section";
+const MANAGER_NAVIGATE_EVENT = "manager-navigate";
 
 interface SalarySettings {
   enabled: boolean;
@@ -455,7 +458,8 @@ const state = {
 };
 
 let marketRequestSeq = 0;
-const marketManifestCache = new Map<string, Promise<PetPreviewManifest>>();
+const marketManifestCache = new AsyncCache<PetPreviewManifest>(64);
+const marketIndexCache = new AsyncCache<MarketPet[]>(1);
 let marketSearchTimer: number | null = null;
 
 function clearMarketSearchTimer(): void {
@@ -887,6 +891,22 @@ function confirmDiscardEditorChanges(): boolean {
 
 function setView(view: ViewName): void {
   if (view !== "editor" && !confirmDiscardEditorChanges()) return;
+  if (state.view === "editor" && view !== "editor") {
+    stopEditorActionPreview();
+    state.editorActions = [];
+    state.editorPet = null;
+    state.editorClipboard = null;
+    state.editorEraserUndoFrame = null;
+    state.editorMoveUndoFrame = null;
+    state.editorMoveSourceFrame = null;
+    state.editorScaleSourceFrame = null;
+    state.editorTransformUndoFrames = null;
+    state.editorTransformUndoScales = null;
+    state.editorTransformUndoScaleSources = null;
+    state.editorDirty = false;
+    els.editorGrid.replaceChildren();
+    els.editorFrameCanvas.getContext("2d")?.clearRect(0, 0, ATLAS_CELL_WIDTH, ATLAS_CELL_HEIGHT);
+  }
   state.view = view;
   document.body.dataset.view = view;
   for (const item of els.navItems) {
@@ -933,55 +953,22 @@ function createSprite(url: string, title: string, options: { lazy?: boolean; ani
     sprite.classList.add("is-loading");
   }
 
-  const load = (): void => {
-    if (!url) {
-      sprite.classList.add("is-fallback");
-      return;
-    }
-
-    const image = new Image();
-    image.decoding = "async";
-    image.onload = () => {
+  if (url) {
+    let cellWidth = ATLAS_CELL_WIDTH;
+    let cellHeight = ATLAS_CELL_HEIGHT;
+    managePreview(sprite, url, (image) => {
       sprite.style.backgroundImage = `url("${url}")`;
       sprite.classList.add("is-loaded");
       sprite.classList.remove("is-loading", "is-fallback");
-      if (options.animation) {
-        sprite.style.animation = "none";
-        let frame = 0;
-        let timer = 0;
-        const scale = 464 / Math.max(1, image.naturalWidth || ATLAS_COLS * ATLAS_CELL_WIDTH);
-        const cellWidth = ATLAS_CELL_WIDTH * scale;
-        const cellHeight = ATLAS_CELL_HEIGHT * scale;
-        const showFrame = (): void => {
-          sprite.style.backgroundPosition = `${-(frame * cellWidth)}px ${-(options.animation!.row * cellHeight)}px`;
-        };
-        const step = (): void => {
-          frame = (frame + 1) % options.animation!.frames;
-          showFrame();
-          const delay = options.animation!.frameDurations[frame] ?? options.animation!.frameDurations[0] ?? 140;
-          timer = window.setTimeout(step, delay);
-        };
-        showFrame();
-        timer = window.setTimeout(step, options.animation.frameDurations[0] ?? 140);
-        sprite.addEventListener("remove", () => window.clearTimeout(timer), { once: true });
-      }
-    };
-    image.onerror = () => {
-      sprite.classList.remove("is-loading");
-      sprite.classList.add("is-fallback");
-    };
-    image.src = url;
-  };
-
-  if (options.lazy && "IntersectionObserver" in window) {
-    const observer = new IntersectionObserver((entries) => {
-      if (!entries.some((entry) => entry.isIntersecting)) return;
-      observer.disconnect();
-      load();
-    }, { rootMargin: "160px" });
-    observer.observe(sprite);
+      const scale = 464 / Math.max(1, image.naturalWidth || ATLAS_COLS * ATLAS_CELL_WIDTH);
+      cellWidth = ATLAS_CELL_WIDTH * scale;
+      cellHeight = ATLAS_CELL_HEIGHT * scale;
+      if (options.animation) sprite.style.animation = "none";
+    }, options.animation ? (frame) => {
+      sprite.style.backgroundPosition = `${-(frame * cellWidth)}px ${-(options.animation!.row * cellHeight)}px`;
+    } : undefined, options.animation?.frameDurations, options.animation?.frames);
   } else {
-    load();
+    sprite.classList.add("is-fallback");
   }
 
   return sprite;
@@ -1124,10 +1111,7 @@ function loadMarketManifest(pet: MarketPet): Promise<PetPreviewManifest> {
     return Promise.resolve({ id: pet.id, displayName: petTitle(pet), animations: {} });
   }
 
-  const cached = marketManifestCache.get(pet.id);
-  if (cached) return cached;
-
-  const request = fetch(manifestUrl, { cache: "force-cache" })
+  return marketManifestCache.get(manifestUrl, () => fetch(manifestUrl, { cache: "force-cache" })
     .then((response) => {
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       return response.json();
@@ -1136,13 +1120,8 @@ function loadMarketManifest(pet: MarketPet): Promise<PetPreviewManifest> {
       id: String(data?.id || pet.id),
       displayName: String(data?.displayName || petTitle(pet)),
       animations: normalizePreviewAnimations(data?.animations),
-    }))
-    .catch((error) => {
-      marketManifestCache.delete(pet.id);
-      throw error;
-    });
-  marketManifestCache.set(pet.id, request);
-  return request;
+    })));
+
 }
 
 function createActionPreviewSprite(spriteUrl: string, title: string, animation: FrameAnimation): HTMLDivElement {
@@ -1152,30 +1131,13 @@ function createActionPreviewSprite(spriteUrl: string, title: string, animation: 
   sprite.style.setProperty("--preview-row", String(animation.row));
   sprite.style.setProperty("--preview-frame", "0");
 
-  let frame = 0;
-  let timer = 0;
-  const step = (): void => {
-    frame = (frame + 1) % animation.frames;
-    sprite.style.setProperty("--preview-frame", String(frame));
-    const delay = animation.frameDurations[frame] ?? animation.frameDurations[0] ?? 140;
-    timer = window.setTimeout(step, delay);
-  };
-
-  const image = new Image();
-  image.decoding = "async";
-  image.onload = () => {
+  managePreview(sprite, spriteUrl, () => {
     sprite.style.backgroundImage = `url("${spriteUrl}")`;
     sprite.classList.remove("is-loading", "is-fallback");
     sprite.classList.add("is-loaded");
-    timer = window.setTimeout(step, animation.frameDurations[0] ?? 140);
-  };
-  image.onerror = () => {
-    sprite.classList.remove("is-loading");
-    sprite.classList.add("is-fallback");
-  };
-  image.src = spriteUrl;
-
-  sprite.addEventListener("remove", () => window.clearTimeout(timer), { once: true });
+  }, (frame) => {
+    sprite.style.setProperty("--preview-frame", String(frame));
+  }, animation.frameDurations, animation.frames);
   return sprite;
 }
 
@@ -2322,6 +2284,7 @@ function normalizePrimaryPetId(): void {
 
 function renderActivePets(): void {
   preserveScroll(() => {
+    stopSpritePreviewTimers(els.activePetsList);
     els.activePetsList.replaceChildren();
     renderOnlinePetCard();
 
@@ -2397,6 +2360,7 @@ function renderActivePets(): void {
 function renderOnlinePetCard(): void {
   const count = state.activePetWindows.length;
   els.onlinePetCount.textContent = String(count);
+  stopSpritePreviewTimers(els.onlinePetAvatars);
   els.onlinePetAvatars.replaceChildren();
 
   if (count === 0) {
@@ -2432,30 +2396,36 @@ async function fetchMarketPets(page = 1, options: { forceRefresh?: boolean } = {
   const requestSeq = ++marketRequestSeq;
   const filterKey = getMarketFilterKey();
   setStatus(els.marketStatus, "Loading pet market...");
+  stopSpritePreviewTimers(els.marketGrid);
   els.marketGrid.replaceChildren();
   state.marketPage = page;
   try {
     if (options.forceRefresh) {
       state.marketAllPets = [];
       marketManifestCache.clear();
+      marketIndexCache.clear();
     }
     if (state.marketAllPets.length === 0) {
-      let lastError: Error | null = null;
-      for (const endpoint of MARKET_INDEX_ENDPOINTS) {
-        try {
-          const url = new URL(endpoint);
-          url.searchParams.set("t", String(Date.now()));
-          const data = await fetch(url, { cache: "no-store" }).then((resp) => {
-            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-            return resp.json() as Promise<MarketIndex>;
-          });
-          state.marketAllPets = Array.isArray(data.pets) ? data.pets.map(normalizeMarketPet).filter((pet): pet is MarketPet => Boolean(pet)) : [];
-          break;
-        } catch (err) {
-          lastError = err instanceof Error ? err : new Error(String(err));
+      const pets = await marketIndexCache.get("index", async () => {
+        let lastError: unknown;
+        for (const endpoint of MARKET_INDEX_ENDPOINTS) {
+          try {
+            const url = new URL(endpoint);
+            url.searchParams.set("t", String(Date.now()));
+            const response = await fetch(url, { cache: "no-store" });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const data = await response.json() as MarketIndex;
+            return Array.isArray(data.pets)
+              ? data.pets.map(normalizeMarketPet).filter((pet): pet is MarketPet => Boolean(pet)) : [];
+          } catch (error) {
+            lastError = error;
+          }
         }
-      }
-      if (state.marketAllPets.length === 0 && lastError) throw lastError;
+        throw lastError ?? new Error("No market endpoint available");
+      });
+      // A refresh may have started while this request was loading.
+      if (requestSeq !== marketRequestSeq) return;
+      state.marketAllPets = pets;
     }
     if (requestSeq !== marketRequestSeq) return;
     const filtered = filteredMarketPets();
@@ -2896,7 +2866,7 @@ async function loadSettings(): Promise<void> {
   for (const radio of els.petInstanceModeRadios) {
     radio.checked = (radio.value === "party" && isMultiple) || (radio.value === "single" && !isMultiple);
   }
-  const activityLevel = localStorage.getItem("pet_activity_level") || "middle";
+  const activityLevel = localStorage.getItem("pet_activity_level") || "quiet";
   for (const radio of els.petActivityLevelRadios) {
     radio.checked = radio.value === activityLevel;
   }
@@ -3542,6 +3512,9 @@ window.addEventListener("keydown", (event) => {
 window.addEventListener("paste", (event) => void At(event));
 
 setupDeepLinkInstallListener();
+void listen<string>(MANAGER_NAVIGATE_EVENT, (event) => {
+  if (event.payload === "salary") navigateToSalarySettings();
+});
 void loadPetsPath();
 void loadCustomTags().then(() => loadProjectPets());
 void fetchMarketPets();
@@ -3550,6 +3523,10 @@ void loadActivePets();
 
 if (localStorage.getItem(LS_MANAGER_REQUESTED_SECTION) === "salary") {
   localStorage.removeItem(LS_MANAGER_REQUESTED_SECTION);
+  navigateToSalarySettings();
+}
+
+function navigateToSalarySettings(): void {
   setView("settings");
   window.requestAnimationFrame(() => {
     document.getElementById("salary-settings")?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -4459,17 +4436,9 @@ function copyTextToClipboard(text: string): Promise<void> {
 }
 
 async function loadSpritesheetImage(pet: ProjectPet): Promise<HTMLImageElement> {
-  if (!isTauriRuntime()) {
-    return loadImageElement(projectPetSpriteUrl(pet));
-  }
-  const bytes = await invoke<number[]>("read_project_pet_spritesheet", { petId: pet.id });
-  const blob = new Blob([new Uint8Array(bytes)], { type: "image/webp" });
-  const url = URL.createObjectURL(blob);
-  try {
-    return await loadImageElement(url);
-  } finally {
-    URL.revokeObjectURL(url);
-  }
+  // The asset protocol loads binary data directly, avoiding JSON number[] IPC copies.
+  const url = projectPetSpriteUrl(pet);
+  return loadImageElement(`${url}${url.includes("?") ? "&" : "?"}v=${localStorage.getItem(LS_PET_ASSETS_VERSION) || "0"}`);
 }
 
 async function loadProjectPetSpritesheetImage(pet: ProjectPet): Promise<HTMLImageElement> {
@@ -4618,6 +4587,12 @@ function stopEditorActionPreviewTimer(): void {
     state.editorPreviewTimer = null;
   }
 }
+
+document.addEventListener("visibilitychange", () => {
+  if (state.view !== "editor" || !state.editorPreviewPlaying) return;
+  if (document.hidden) stopEditorActionPreviewTimer();
+  else playSelectedEditorAction(state.editorPreviewFrame);
+});
 
 function nudgeDirectionToDelta(direction: string): [number, number] {
   if (direction.includes(",")) {
@@ -5287,6 +5262,7 @@ async function openSpriteEditor(pet: ProjectPet): Promise<void> {
     setView("editor");
 
     const image = await loadProjectPetSpritesheetImage(pet);
+    if (state.view !== "editor" || state.editorPet !== pet) return;
     if (image.width % ATLAS_COLS !== 0) {
       throw new Error(`图集宽度必须能被 ${ATLAS_COLS} 整除`);
     }

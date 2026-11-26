@@ -2,6 +2,8 @@ node_modules
 dist
 dist-ssr
 tmp/
+__pycache__/
+*.pyc
 
 codexpet/
 pets/*

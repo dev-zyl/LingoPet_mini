@@ -1,6 +1,6 @@
 # ARCHITECTURE
 
-VibePet 技术白皮书 -- 面向开发者和贡献者。
+LingoPet 技术白皮书 -- 面向开发者和贡献者。
 
 ## 技术栈
 
@@ -8,8 +8,8 @@ VibePet 技术白皮书 -- 面向开发者和贡献者。
 |---|---|
 | 运行时 | Tauri v2 (Rust 后端, WebView2 前端) |
 | 前端 | Vite + TypeScript, 零框架 |
-| 渲染 | 纯 DOM + CSS `steps()` 精灵图动画 |
-| 日历 | lunar-javascript (节气、农历) |
+| 渲染 | DOM + CSS 背景定位，TypeScript 定时器驱动宠物动画 |
+| 日历 | 按需异步加载 lunar-javascript (节气、农历) |
 | 音频 | HTML5 Audio API |
 | API | OpenAI 兼容 chat completions 格式 |
 | 构建 | Cargo (Rust) + Vite (前端) |
@@ -21,9 +21,9 @@ VibePet 技术白皮书 -- 面向开发者和贡献者。
 
 桌面宠物的核心需求极其简单：一张精灵图 + 几个 UI 面板。引入 React/Vue/Pixi/Three 会带来不必要的包体积和运行时开销。纯 DOM + CSS 动画足以胜任，且调试直观、启动极快。
 
-### 为什么不用 Canvas/WebGL
+### 渲染与图像处理
 
-精灵图动画通过 CSS `background-position` + `steps()` 即可实现逐帧播放，无需 Canvas 绘图上下文。DOM 元素天然支持事件捕获、CSS 变换和硬件加速，对桌面宠物场景完全够用。
+桌宠动画通过 DOM 元素的 CSS `background-position` 逐帧播放，主引擎使用 TypeScript 定时器读取每帧时长。Canvas 只用于图集内容检测和配置窗口中的图片编辑，不承担桌宠动画渲染；没有 WebGL 运行时。
 
 ## 项目结构
 
@@ -62,7 +62,7 @@ src-tauri/
 
 ## PetEngine 精灵图引擎 (`src/pet/pet.ts`)
 
-核心类，驱动所有精灵图动画。使用 `SpriteConfig` 定义帧尺寸和状态到行的映射。`injectKeyframes()` 动态为每个状态创建 CSS `@keyframes`；`applyState()` 将动画应用到精灵元素。
+核心类使用 `PetAtlas` 定义帧尺寸、状态与动作映射；`applyState()` 更新背景位置并启动逐帧定时器。图集帧数检测使用单帧大小的临时 Canvas，同一窗口内最多缓存 4 组检测结果供多个引擎复用。配置窗口的预览生命周期由 `preview-lifecycle.ts` 管理，离屏或页面隐藏时暂停预览，销毁时清理定时器、观察器和图片回调。
 
 默认回退机制：精灵图的每一行 = 一个状态，每行帧数假设相等。`pet.json` 清单中无需提供状态/帧映射。
 
@@ -103,9 +103,10 @@ let isDraggingInProgress = false;
 
 | 空闲时长 | 行为 |
 |---|---|
-| 5 分钟 | 切换到"思考"状态 3 秒 |
 | 10 分钟 | 进入"等待"状态（趴下睡觉） |
-| 鼠标回归 | 跳起惊喜唤醒 |
+| 鼠标回归 | 根据互动状态唤醒 |
+
+默认活动级别为安静陪伴。宠物落地静止时以低频计时检查漫游状态，移动或下落时使用逐帧更新。桌宠不会在空闲时主动播放夜间提醒。
 
 启动时宠物先挥手打招呼 5 秒，然后进入待机。
 

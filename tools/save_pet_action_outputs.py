@@ -14,18 +14,22 @@ def is_bg(px):
 
 def bbox_non_bg(im):
     pix = im.load()
-    xs = []
-    ys = []
     w, h = im.size
+    left, top, right, bottom = w, h, -1, -1
     for y in range(h):
         for x in range(w):
             px = pix[x, y]
             if px[3] > 0 and not is_bg(px):
-                xs.append(x)
-                ys.append(y)
-    if not xs:
+                if x < left:
+                    left = x
+                if y < top:
+                    top = y
+                if x > right:
+                    right = x
+                bottom = y
+    if right < 0:
         return None
-    return min(xs), min(ys), max(xs) + 1, max(ys) + 1
+    return left, top, right + 1, bottom + 1
 
 
 def normalize(src, out, rows, cols):

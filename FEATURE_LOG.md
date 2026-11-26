@@ -22,8 +22,12 @@
 ## 2026-09-04
 
 - Affected area: Cloudflare license distribution platform.
-- Completed behavior: Added a Cloudflare Pages Functions + D1 scaffold with admin-token protected batch activation-code generation, device limits, expiry dates, activation validation, and a responsive management page.
-- Verification: Ran `npm run typecheck` in `license-platform`.
+- Completed behavior: Added a Cloudflare Pages Functions + D1 scaffold with admin-token protected batch activation-code generation, device limits, expiry dates, activation validation, and a responsive management page. This platform was later removed by product decision; it is no longer part of the project.
+- Verification: Ran `npm run typecheck` in `license-platform` before its removal.
+
+- Affected area: Pet speech bubble typography.
+- Completed behavior: Replaced the heavy speech-bubble font styling with a lighter DengXian/Microsoft YaHei UI stack and reduced the display weight.
+- Verification: `npm run build`.
 
 - Affected area: Config pet market preview.
 - Completed behavior: Added click-to-preview behavior on market pet avatars, showing all manifest actions in an animated preview dialog for both downloaded and remote market pets.
@@ -133,3 +137,54 @@
 - Affected area: Merit mode hit feedback.
 - Completed behavior: Removed the merit hit dialog treatment and changed the feedback to stylized golden text with a small sparkle, upward motion, and gradual fade-out.
 - Verification: `npm run build`.
+
+
+- Date: 2026-09-05
+- Affected area: Desktop preview/editor lifecycle, sprite processing, Rust storage/downloads, license activation, local share/image tools.
+- Completed behavior: Dispose late preview work; pause invisible previews; release editor canvases; load sprites through asset protocol; bound and reuse frame scans; guard stale callbacks and overlapping keyboard polls; bound file reads; isolate ZIP downloads and clean files; reject nested storage migrations; make activation capacity checks atomic; validate request bodies and dates; stream local files and compute image bounds with constant auxiliary space.
+- Verification: npm run build; npm test (8 passed); Python regression tests (2 passed); cargo check; cargo test --lib (4 passed); license-platform typecheck; git diff --check. Tauri startup and browser navigation checked; full native editor workflow and whole-app memory comparison remain unmeasured. See OPTIMIZATION_REPORT.md.
+
+- Date: 2026-09-05
+- Affected area: Merit preview, system audio polling, market request/cache lifecycle.
+- Completed behavior: Create merit preview only while the panel is open; skip hidden panel feedback; serialize audio checks and discard stopped-run results; bound manifest cache to 64 entries; share index requests and reject stale refresh results.
+- Verification: npm run build; npm test (14 passed, including 6 new lifecycle/concurrency tests); git diff --check. Whole-process memory and native UI interactions were not remeasured.
+
+- Date: 2026-11-26
+- Affected area: Idle resource use, startup bundle, default interaction, and project scope.
+- Completed behavior: Reduced idle roaming and cursor polling frequency, deferred lunar calendar code until a pet quote is requested, made quiet companionship the default for new installs, honored reduced-motion settings for sprite loops, removed unsolicited idle and late-night speech, and removed the Cloudflare activation service and its tests.
+- Verification: `npm run build` and `npm test` passed (12 remaining regression tests); authorization-only regression cases were removed along with the service.
+
+- Date: 2026-11-26
+- Affected area: Context menu navigation to real-time salary settings.
+- Completed behavior: Route the context-menu action into the open manager window and navigate directly to the salary settings section; retain first-open navigation.
+- Verification: `npm run build`; `cargo check`.
+
+- Date: 2026-11-26
+- Affected area: Multi-pet native activity polling.
+- Completed behavior: Centralized system audio and keyboard-state polling in the persistent primary pet window and broadcast the state to other pet windows; stop keyboard polling when the feature is disabled.
+- Verification: `npm run build`; `npm test`.
+
+- Date: 2026-11-26
+- Affected area: Settled pet roaming physics.
+- Completed behavior: Reduced the grounded idle physics check cadence from 120 ms to 300 ms; moving, falling, dragging, and cat-walk states retain the animation-frame loop.
+- Verification: `npm run build`; `npm test`.
+
+- Date: 2026-11-26
+- Affected area: Cursor passthrough polling across pet windows.
+- Completed behavior: Cache each pet window's physical position and update it from native move events; update DPI scale from native events and release both listeners on window exit, eliminating repeated outer-position IPC reads from the cursor poll.
+- Verification: `npm run build`; `npm test`; `git diff --check`.
+
+- Date: 2026-11-26
+- Affected area: Spritesheet frame-count inference across pet windows.
+- Completed behavior: Reuse validated per-row frame counts from localStorage across WebViews, invalidate them when pet assets change, and reuse a stable asset version URL rather than generating a unique cache-buster for every window.
+- Verification: `npm run build`; `npm test`.
+
+- Date: 2026-11-26
+- Affected area: Pet-window settings synchronization.
+- Completed behavior: Replaced the per-window 600 ms localStorage polling loop with storage-event handlers for size, always-on-top, animation timing, selected pet, and edited asset updates.
+- Verification: `npm run build`; `npm test`; `git diff --check`.
+
+- Date: 2026-09-07
+- Affected area: Static docs homepages.
+- Completed behavior: Replace the default homepage with a youthful club design; add independent arcade and daydream variants with a shared style switcher, accessible download dialog, character selection, responsive layouts, and existing pet artwork.
+- Verification: Browser visual checks at 1440px and 390px; no horizontal overflow at 360px across all three pages; character switching and download dialog/Escape focus restoration; local resource and anchor validation; node --check docs/assets/home/home.js; git diff --check. External sites and installer execution were not tested.

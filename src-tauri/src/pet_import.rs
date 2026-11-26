@@ -18,6 +18,37 @@ const MAX_SPRITESHEET_BYTES: usize = 20 * 1024 * 1024;
 const DOWNLOAD_TIMEOUT_SECS: u64 = 60;
 const PET_STORAGE_CONFIG_FILE: &str = "pet_storage_config.json";
 
+struct DownloadCleanup(PathBuf);
+
+impl Drop for DownloadCleanup {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+fn read_limited(reader: impl Read, limit: u64) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    reader.take(limit + 1).read_to_end(&mut bytes)
+        .map_err(|e| format!("Failed to read file: {e}"))?;
+    if bytes.len() as u64 > limit {
+        return Err("File is too large".to_string());
+    }
+    Ok(bytes)
+}
+
+fn read_manifest_file(path: &Path) -> Result<String, String> {
+    let file = fs::File::open(path).map_err(|e| format!("Failed to open pet.json: {e}"))?;
+    String::from_utf8(read_limited(file, MAX_PET_JSON_BYTES)?)
+        .map_err(|e| format!("Pet manifest is not valid UTF-8: {e}"))
+}
+
+fn validate_storage_separation(current: &Path, target: &Path) -> Result<(), String> {
+    if current.starts_with(target) || target.starts_with(current) {
+        return Err("Pet storage directories must not contain one another".to_string());
+    }
+    Ok(())
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct FrameAnimation {
     pub row: u32,
@@ -565,6 +596,12 @@ pub fn set_project_pets_dir(app: AppHandle, target_dir: Option<String>) -> Resul
     }
 
     fs::create_dir_all(&target).map_err(|e| format!("Failed to create target pets dir: {}", e))?;
+    let canonical_current = fs::canonicalize(&current).map_err(|e| e.to_string())?;
+    let canonical_target = fs::canonicalize(&target).map_err(|e| e.to_string())?;
+    if canonical_current == canonical_target {
+        return Ok(current.to_string_lossy().to_string());
+    }
+    validate_storage_separation(&canonical_current, &canonical_target)?;
     copy_dir_all(&current, &target)?;
 
     let config = PetStorageConfig {
@@ -611,7 +648,11 @@ pub async fn download_pet_to_project(
         None
     };
 
-    let zip_path = downloads_dir(&app)?.join(format!("{pet_id}.zip"));
+    static NEXT_DOWNLOAD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let download_id = NEXT_DOWNLOAD.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let zip_path = downloads_dir(&app)?.join(format!("{pet_id}-{}-{download_id}.zip", std::process::id()));
+    // Declared before the file so Windows closes the handle before cleanup on error/cancellation.
+    let cleanup = DownloadCleanup(zip_path.clone());
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(DOWNLOAD_TIMEOUT_SECS))
         .build()
@@ -677,8 +718,9 @@ pub async fn download_pet_to_project(
     let pet_id_for_import = pet_id.clone();
     let zip_path_for_import = zip_path.clone();
     tauri::async_runtime::spawn_blocking(move || {
+        let _cleanup = cleanup;
         let pets = project_pets_dir(&app_for_import)?;
-        let tmp = pets.join(format!(".tmp-{pet_id_for_import}"));
+        let tmp = pets.join(format!(".tmp-{pet_id_for_import}-{}-{download_id}", std::process::id()));
         let mut manifest = extract_pet_zip(&zip_path_for_import, &tmp, Some(&pet_id_for_import))?;
         manifest.id = pet_id_for_import.clone();
         let normalized_manifest = serde_json::to_string_pretty(&manifest)
@@ -799,8 +841,7 @@ pub async fn download_pet_assets_to_project(
 
 fn project_pet_from_dir(dir: PathBuf) -> Result<ProjectPet, String> {
     let pet_json = dir.join("pet.json");
-    let content =
-        fs::read_to_string(&pet_json).map_err(|e| format!("Failed to read pet.json: {}", e))?;
+    let content = read_manifest_file(&pet_json)?;
     let fallback_id = dir.file_name().and_then(|name| name.to_str());
     let manifest = parse_pet_manifest(&content, fallback_id)?;
     let spritesheet_path = normalize_manifest_path(&manifest.spritesheet_path)?;
@@ -857,17 +898,13 @@ pub fn read_project_pet_spritesheet(app: AppHandle, pet_id: String) -> Result<Ve
     }
 
     let pet_json = dir.join("pet.json");
-    let content =
-        fs::read_to_string(&pet_json).map_err(|e| format!("Failed to read pet.json: {}", e))?;
+    let content = read_manifest_file(&pet_json)?;
     let manifest = parse_pet_manifest(&content, Some(&pet_id))?;
     let spritesheet_path = normalize_manifest_path(&manifest.spritesheet_path)?;
     let spritesheet = dir.join(spritesheet_path);
-    let bytes =
-        fs::read(&spritesheet).map_err(|e| format!("Failed to read spritesheet: {}", e))?;
-    if bytes.len() > MAX_SPRITESHEET_BYTES {
-        return Err("Spritesheet is too large".to_string());
-    }
-    Ok(bytes)
+    let file = fs::File::open(&spritesheet)
+        .map_err(|e| format!("Failed to open spritesheet: {e}"))?;
+    read_limited(file, MAX_SPRITESHEET_BYTES as u64)
 }
 
 #[tauri::command]
@@ -879,8 +916,7 @@ pub fn read_project_pet_manifest(app: AppHandle, pet_id: String) -> Result<PetMa
     }
 
     let pet_json = dir.join("pet.json");
-    let content =
-        fs::read_to_string(&pet_json).map_err(|e| format!("Failed to read pet.json: {}", e))?;
+    let content = read_manifest_file(&pet_json)?;
     parse_pet_manifest(&content, Some(&pet_id))
 }
 
@@ -905,8 +941,7 @@ pub fn save_project_pet_spritesheet(
     }
 
     let pet_json = dir.join("pet.json");
-    let content =
-        fs::read_to_string(&pet_json).map_err(|e| format!("Failed to read pet.json: {}", e))?;
+    let content = read_manifest_file(&pet_json)?;
     let mut manifest = parse_pet_manifest(&content, Some(&pet_id))?;
 
     let file_name = "spritesheet_edited.webp";
@@ -1045,8 +1080,7 @@ pub fn list_pets(app: AppHandle) -> Result<Vec<PetManifest>, String> {
         let entry = entry.map_err(|e| format!("Failed to read entry: {}", e))?;
         let pet_json = entry.path().join("pet.json");
         if pet_json.exists() {
-            let content =
-                fs::read_to_string(&pet_json).map_err(|e| format!("Failed to read pet.json: {}", e))?;
+            let content = read_manifest_file(&pet_json)?;
             let fallback_id = entry.file_name().to_string_lossy().to_string();
             match parse_pet_manifest(&content, Some(&fallback_id)) {
                 Ok(manifest) => pets.push(manifest),
@@ -1060,11 +1094,48 @@ pub fn list_pets(app: AppHandle) -> Result<Vec<PetManifest>, String> {
 
 #[tauri::command]
 pub fn get_pet_dir(app: AppHandle, pet_id: String) -> Result<String, String> {
-    let dir = pets_dir(&app)?.join(&pet_id);
+    let dir = pets_dir(&app)?.join(sanitize_id(&pet_id)?);
     if !dir.exists() {
         return Err(format!("Pet not found: {}", pet_id));
     }
     dir.to_str()
         .map(|s| s.to_string())
         .ok_or_else(|| "Invalid path".to_string())
+}
+
+#[cfg(test)]
+mod regression_tests {
+    use super::*;
+
+    #[test]
+    fn bounded_read_accepts_limit_and_rejects_overflow() {
+        assert_eq!(read_limited(&b"1234"[..], 4).unwrap(), b"1234");
+        assert!(read_limited(&b"12345"[..], 4).is_err());
+        assert_eq!(read_limited(&b""[..], 4).unwrap(), Vec::<u8>::new());
+    }
+
+    #[test]
+    fn bounded_read_stops_after_limit_plus_one() {
+        let mut source = std::io::Cursor::new(vec![1; 100_000]);
+        assert!(read_limited(&mut source, 1024).is_err());
+        assert_eq!(source.position(), 1025);
+    }
+
+    #[test]
+    fn pet_ids_cannot_escape_storage() {
+        assert_eq!(sanitize_id("../outside").unwrap(), "outside");
+        assert_eq!(sanitize_id("..\\outside").unwrap(), "outside");
+        assert!(sanitize_id("../").is_err());
+        assert!(sanitize_id("valid-pet_1").is_ok());
+    }
+    #[test]
+    fn storage_migration_rejects_nested_directories() {
+        let root = Path::new("pets");
+        let child = root.join("nested");
+        assert!(validate_storage_separation(root, &child).is_err());
+        assert!(validate_storage_separation(&child, root).is_err());
+        assert!(validate_storage_separation(root, root).is_err());
+        assert!(validate_storage_separation(root, Path::new("pets-new")).is_ok());
+    }
+
 }

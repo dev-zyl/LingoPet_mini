@@ -520,7 +520,7 @@ fn handle_install_deep_link(app: tauri::AppHandle, raw_url: String) {
     };
 
     let app_for_window = app.clone();
-    if let Err(error) = open_manager_window(app_for_window) {
+    if let Err(error) = open_manager_window(app_for_window, None) {
         log::warn!("Failed to open manager window for deep link install: {error}");
     }
 
@@ -692,11 +692,18 @@ fn is_keyboard_active() -> bool {
 }
 
 #[tauri::command]
-fn open_manager_window(app: tauri::AppHandle) -> Result<(), String> {
+fn open_manager_window(
+    app: tauri::AppHandle,
+    section: Option<String>,
+) -> Result<(), String> {
     if let Some(window) = app.get_webview_window("config") {
         window.show().map_err(|e| e.to_string())?;
         window.unminimize().map_err(|e| e.to_string())?;
         window.set_focus().map_err(|e| e.to_string())?;
+        if let Some(section) = section.filter(|value| value == "salary") {
+            app.emit_to("config", "manager-navigate", section)
+                .map_err(|e| e.to_string())?;
+        }
         return Ok(());
     }
 
@@ -951,7 +958,7 @@ fn setup_system_tray(app: &tauri::App) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open_manager" => {
-                if let Err(error) = open_manager_window(app.clone()) {
+                if let Err(error) = open_manager_window(app.clone(), None) {
                     log::error!("Failed to open manager from tray: {error}");
                 }
             }
@@ -968,7 +975,7 @@ fn setup_system_tray(app: &tauri::App) -> tauri::Result<()> {
                     ..
                 }
             ) {
-                if let Err(error) = open_manager_window(tray.app_handle().clone()) {
+                if let Err(error) = open_manager_window(tray.app_handle().clone(), None) {
                     log::error!("Failed to open manager from tray click: {error}");
                 }
             }
@@ -1109,7 +1116,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Err(error) = open_manager_window(app.clone()) {
+            if let Err(error) = open_manager_window(app.clone(), None) {
                 log::warn!("Failed to focus manager window from single instance callback: {error}");
             }
         }))

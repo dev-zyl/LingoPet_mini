@@ -2,7 +2,7 @@
 
 [简体中文](README.md)
 
-> A desktop AI soul pet -- built on Tauri v2 + Rust kernel, zero-framework pure DOM rendering, ultra-lightweight at just 5MB.
+> A customizable desktop companion built on Tauri v2, Rust, and framework-free DOM rendering.
 
 Inspired by Codex Pet, standalone with even more companion-level desktop capabilities. No code editor needed -- just a pet that understands you.
 
@@ -55,11 +55,11 @@ Click the pet's body to spawn random emoji tags and speech bubbles overhead. Sev
 
 Import community-made pet packages (`.zip`) and switch with one click. From ikun to Nai Dragon -- or create your own from friends, family, or loved ones.
 
-Visit [codexpet.xyz](https://codexpet.xyz/zh) or [codex-pet.org](https://codex-pet.org/zh) for more pets.
+Browse the in-app pet market to download community pets from its GitHub-hosted static catalog.
 
-### Ultra Lightweight
+### Low-distraction defaults
 
-The installer is only 5MB. Background residence has zero impact on system performance.
+Quiet companionship is the default activity level for new installs. The pet can remain still while you work, and system reduced-motion preferences stop its looping sprite animation.
 
 ### Deep System Integration
 

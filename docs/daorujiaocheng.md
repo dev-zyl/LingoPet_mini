@@ -6,15 +6,15 @@
 
 ---
 
-# CodeX宠物画廊 下载教程
+# 宠物市场下载教程
 
-链接🔗：https://codexpet.xyz/zh/pets/
+在 LingoPet 配置窗口打开“宠物市场”，选择喜欢的桌宠点击“下载”；下载完成后点击“召唤”。市场资源由 GitHub 静态仓库提供。
 
-**1.选择一个喜欢的宠物点击下载按钮，即可下载xxx.zip文件**
+**1. 选择喜欢的宠物并点击下载，应用会将宠物资源安装到本地。**
 
 ![CodexPet1](./assets/CodexPet1.png)
 
-**2.想要预览网页端实际桌宠效果，可以点击召唤按钮**
+**2. 下载完成后点击召唤，即可在桌面显示宠物。**
 
 <img src="./assets/CodexPet2.gif" alt="CodexPet2" style="zoom: 40%;" />
 

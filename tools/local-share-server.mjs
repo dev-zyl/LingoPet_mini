@@ -1,5 +1,7 @@
 import { createServer } from "node:http";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, stat, writeFile } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { pipeline } from "node:stream/promises";
 import { extname, join, normalize } from "node:path";
 
 const host = process.env.LOCAL_SHARE_HOST || "127.0.0.1";
@@ -148,21 +150,24 @@ async function handleShare(req, res) {
 }
 
 async function serveStatic(req, res) {
-  const url = new URL(req.url || "/", `http://${host}:${port}`);
-  const relPath = normalize(decodeURIComponent(url.pathname).replace(/^[/\\]+/, ""));
-  if (!relPath.startsWith("patches") && !relPath.startsWith("handoffs")) {
-    return sendJson(res, 404, { error: "Not Found" });
-  }
   try {
-    const file = await readFile(join(rootDir, relPath));
+    const url = new URL(req.url || "/", `http://${host}:${port}`);
+    const relPath = normalize(decodeURIComponent(url.pathname).replace(/^[/\\]+/, ""));
+    if (!/^(patches|handoffs)[/\\]/.test(relPath)) {
+      return sendJson(res, 404, { error: "Not Found" });
+    }
+    const filePath = join(rootDir, relPath);
+    const info = await stat(filePath);
+    if (!info.isFile()) return sendJson(res, 404, { error: "Not Found" });
     const ext = extname(relPath);
     res.writeHead(200, {
       "Access-Control-Allow-Origin": "*",
       "Content-Type": ext === ".json" ? "application/json; charset=utf-8" : "image/webp",
     });
-    res.end(file);
+    await pipeline(createReadStream(filePath), res);
   } catch {
-    sendJson(res, 404, { error: "Not Found" });
+    if (!res.headersSent && !res.destroyed) sendJson(res, 404, { error: "Not Found" });
+    else res.destroy();
   }
 }
 

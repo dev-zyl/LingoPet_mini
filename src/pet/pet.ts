@@ -1,10 +1,11 @@
+import { createAsyncPoller } from "../shared/async-poller";
+import { frameCountCacheKey, readFrameCounts, serializeFrameCounts } from "../shared/frame-count-cache";
 import "./pet.css";
 import { getCurrentWindow, cursorPosition, currentMonitor, LogicalSize, PhysicalPosition } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { exit } from "@tauri-apps/plugin-process";
-import { Solar } from "lunar-javascript";
 
 // ── Codex Pet Standard Types ──
 
@@ -129,14 +130,18 @@ function stopSound(type: keyof typeof sfx): void {
 // ── PetEngine ──
 
 class PetEngine {
+  private static frameCountCache = new Map<string, number[]>();
   private spriteEl: HTMLElement;
   private atlas: PetAtlas;
   public currentState: string = "idle";
   private currentFrame: number = 0;
   private timerHandle: number | null = null;
+  private imageLoadGeneration = 0;
+  private spritesheetUrl: string;
 
   constructor(spriteEl: HTMLElement, atlas: PetAtlas, spritesheetUrl: string) {
     this.spriteEl = spriteEl;
+    this.spritesheetUrl = spritesheetUrl;
     this.atlas = atlas;
 
     this.spriteEl.style.width = `${atlas.cellWidth}px`;
@@ -160,7 +165,8 @@ class PetEngine {
     const anim = this.atlas.animations[state];
     if (!anim) {
       console.warn(`Unknown state: ${state}, falling back to idle`);
-      this.applyState("idle");
+      if (state !== "idle") this.applyState("idle");
+      else this.stop();
       return;
     }
 
@@ -179,6 +185,7 @@ class PetEngine {
   }
 
   private startLoop(): void {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     const anim = this.atlas.animations[this.currentState];
     const advance = () => {
       if (this.shouldUseAlignedMusicFrames()) {
@@ -252,7 +259,12 @@ class PetEngine {
     }
   }
 
+  createPreview(spriteEl: HTMLElement): PetEngine {
+    return new PetEngine(spriteEl, this.atlas, this.spritesheetUrl);
+  }
+
   setSpritesheet(url: string): void {
+    this.spritesheetUrl = url;
     this.spriteEl.style.backgroundImage = `url("${url}")`;
     this.inferAtlasFromSpritesheet(url);
     if (isMeritMode && this.hasState("merit")) {
@@ -298,6 +310,7 @@ class PetEngine {
   }
 
   destroy(): void {
+    this.imageLoadGeneration += 1;
     this.stop();
   }
 
@@ -306,8 +319,12 @@ class PetEngine {
   }
 
   private inferAtlasFromSpritesheet(url: string): void {
+    const generation = ++this.imageLoadGeneration;
     const image = new Image();
+    // Asset-protocol images are cross-origin in the WebView; request CORS before pixel reads.
+    if (/^https?:/.test(url)) image.crossOrigin = "anonymous";
     image.onload = () => {
+      if (generation !== this.imageLoadGeneration) return;
       document.getElementById("pet-container")?.classList.remove("sprite-load-error");
       const rows = Math.floor(image.naturalHeight / this.atlas.cellHeight);
       const inferredFrameCounts = this.inferFrameCountsByRow(image, rows);
@@ -339,8 +356,10 @@ class PetEngine {
       }
     };
     image.onerror = () => {
+      if (generation !== this.imageLoadGeneration) return;
       console.warn("Pet spritesheet failed to load:", url);
       if (url !== FALLBACK_SPRITESHEET_URL) {
+        this.spritesheetUrl = FALLBACK_SPRITESHEET_URL;
         this.spriteEl.style.backgroundImage = `url("${FALLBACK_SPRITESHEET_URL}")`;
         this.inferAtlasFromSpritesheet(FALLBACK_SPRITESHEET_URL);
         this.applyState("idle");
@@ -358,24 +377,41 @@ class PetEngine {
   }
 
   private inferFrameCountsByRow(image: HTMLImageElement, rows: number): number[] {
+    const storageKey = frameCountCacheKey({
+      source: image.src,
+      cellWidth: this.atlas.cellWidth,
+      cellHeight: this.atlas.cellHeight,
+      columns: this.atlas.columns,
+      rows,
+    });
+    const revision = localStorage.getItem(LS_PET_ASSETS_VERSION) || "0";
+    const cacheKey = `${storageKey}:${revision}`;
+    const cached = PetEngine.frameCountCache.get(cacheKey);
+    if (cached) return cached;
     try {
-      const canvas = document.createElement("canvas");
-      canvas.width = image.naturalWidth;
-      canvas.height = image.naturalHeight;
+      const persisted = readFrameCounts(localStorage.getItem(storageKey), revision, rows, this.atlas.columns);
+      if (persisted) {
+        PetEngine.frameCountCache.set(cacheKey, persisted);
+        return persisted;
+      }
+    } catch {
+      // The spritesheet scan still works when persistent storage is unavailable.
+    }
+    const canvas = document.createElement("canvas");
+    try {
+      canvas.width = this.atlas.cellWidth;
+      canvas.height = this.atlas.cellHeight;
       const ctx = canvas.getContext("2d", { willReadFrequently: true });
       if (!ctx) return [];
-      ctx.drawImage(image, 0, 0);
       const counts: number[] = [];
       const cols = Math.min(this.atlas.columns, Math.floor(image.naturalWidth / this.atlas.cellWidth));
       for (let row = 0; row < rows; row += 1) {
         let lastContentFrame = 0;
         for (let col = 0; col < cols; col += 1) {
-          const data = ctx.getImageData(
-            col * this.atlas.cellWidth,
-            row * this.atlas.cellHeight,
-            this.atlas.cellWidth,
-            this.atlas.cellHeight,
-          ).data;
+          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(image, col * canvas.width, row * canvas.height,
+            canvas.width, canvas.height, 0, 0, canvas.width, canvas.height);
+          const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
           for (let index = 3; index < data.length; index += 4) {
             if (data[index] > 12) {
               lastContentFrame = col + 1;
@@ -385,10 +421,21 @@ class PetEngine {
         }
         counts[row] = lastContentFrame;
       }
+      if (PetEngine.frameCountCache.size >= 4) {
+        PetEngine.frameCountCache.delete(PetEngine.frameCountCache.keys().next().value!);
+      }
+      PetEngine.frameCountCache.set(cacheKey, counts);
+      try {
+        localStorage.setItem(storageKey, serializeFrameCounts(revision, counts));
+      } catch {
+        // Keep the in-memory result even when the storage quota is unavailable.
+      }
       return counts;
     } catch (err) {
       console.warn("Failed to infer animation frame counts:", err);
       return [];
+    } finally {
+      canvas.width = canvas.height = 0;
     }
   }
 }
@@ -455,8 +502,11 @@ function getInitialMusicRhythmEnabled(): boolean {
 let isMusicRhythmAutoEnabled = getInitialMusicRhythmEnabled();
 let isMusicRhythmMode = false;
 let musicRhythmTimerId: number | null = null;
-let musicRhythmPollTimerId: number | null = null;
 let lastSystemAudioPlaying = false;
+const nativeActivityChannel = typeof BroadcastChannel === "undefined"
+  ? null
+  : new BroadcastChannel("lingopet-native-activity");
+const ownsNativeActivityPolling = getCurrentWindow().label === "pet" || !nativeActivityChannel;
 
 function getMusicRhythmSyncMode(): MusicRhythmSyncMode {
   return localStorage.getItem(LS_MUSIC_RHYTHM_SYNC_MODE) === "aligned" ? "aligned" : "independent";
@@ -569,21 +619,27 @@ function setCatWalkMode(enabled: boolean, engine?: PetEngine): void {
   showSpeech(enabled ? "遛猫模式开启，快拿逗猫棒逗我！" : "遛猫模式关闭，先歇一会儿。", 1800);
 }
 
-async function pollSystemAudioState(): Promise<void> {
-  if (!isMusicRhythmAutoEnabled) return;
-  if (shouldUseManualMusicRhythm()) return;
-  if (!isTauriRuntime()) return;
-
-  try {
-    const isPlaying = await invoke<boolean>("is_system_audio_playing");
+const systemAudioPoller = createAsyncPoller({
+  read: () => invoke<boolean>("is_system_audio_playing"),
+  apply: (isPlaying) => {
     lastSystemAudioPlaying = isPlaying;
-    if (isPlaying !== isMusicRhythmMode) {
-      setMusicRhythmMode(isPlaying, false);
+    if (isPlaying !== isMusicRhythmMode) setMusicRhythmMode(isPlaying, false);
+    nativeActivityChannel?.postMessage({ type: "audio", active: isPlaying });
+  },
+  delay: () => lastSystemAudioPlaying ? 900 : 1800,
+  onError: (error) => console.warn("system audio check failed:", error),
+});
+
+nativeActivityChannel?.addEventListener("message", (event: MessageEvent<{ type?: string; active?: boolean }>) => {
+  if (ownsNativeActivityPolling || typeof event.data.active !== "boolean") return;
+  if (event.data.type === "audio") {
+    lastSystemAudioPlaying = event.data.active;
+    if (isMusicRhythmAutoEnabled && !shouldUseManualMusicRhythm()
+      && event.data.active !== isMusicRhythmMode) {
+      setMusicRhythmMode(event.data.active, false);
     }
-  } catch (err) {
-    console.warn("system audio check failed:", err);
   }
-}
+});
 
 function setMusicRhythmAutoEnabled(enabled: boolean, announce = true): void {
   isMusicRhythmAutoEnabled = enabled;
@@ -598,10 +654,11 @@ function setMusicRhythmAutoEnabled(enabled: boolean, announce = true): void {
   updateMusicRhythmButton();
 
   if (!enabled) {
+    systemAudioPoller.stop();
     setMusicRhythmMode(false, false);
     lastSystemAudioPlaying = false;
   } else {
-    void pollSystemAudioState();
+    if (isTauriRuntime() && ownsNativeActivityPolling) systemAudioPoller.start();
   }
 
   if (announce) {
@@ -610,24 +667,27 @@ function setMusicRhythmAutoEnabled(enabled: boolean, announce = true): void {
 }
 
 function setupMusicRhythmMode(): void {
-  if (musicRhythmPollTimerId !== null) {
-    window.clearInterval(musicRhythmPollTimerId);
-    musicRhythmPollTimerId = null;
-  }
-
   if (shouldUseManualMusicRhythm()) {
-    if (isMusicRhythmAutoEnabled) {
+    if (isMusicRhythmAutoEnabled) setMusicRhythmMode(true, false);
+  } else if (isMusicRhythmAutoEnabled && isTauriRuntime() && ownsNativeActivityPolling) {
+    systemAudioPoller.start();
+  }
+  window.addEventListener("storage", (event) => {
+    if (event.key !== LS_MUSIC_RHYTHM_ENABLED) return;
+    isMusicRhythmAutoEnabled = event.newValue === "true";
+    if (!isMusicRhythmAutoEnabled) {
+      if (ownsNativeActivityPolling) systemAudioPoller.stop();
+      lastSystemAudioPlaying = false;
+      setMusicRhythmMode(false, false);
+      nativeActivityChannel?.postMessage({ type: "audio", active: false });
+    } else if (shouldUseManualMusicRhythm()) {
       setMusicRhythmMode(true, false);
+    } else if (ownsNativeActivityPolling && isTauriRuntime()) {
+      systemAudioPoller.start();
     }
     updateMusicRhythmButton();
-    return;
-  }
-
+  });
   updateMusicRhythmButton();
-  void pollSystemAudioState();
-  musicRhythmPollTimerId = window.setInterval(() => {
-    void pollSystemAudioState();
-  }, lastSystemAudioPlaying ? 900 : 1800);
 }
 
 // ── Drag & Physics (State Machine) ──
@@ -1608,7 +1668,8 @@ function updateMeritBadgesState(): void {
   }
 }
 
-function updateMeritPanelState(): void {
+function updateMeritPanelState(force = false): void {
+  if (!force && !isMeritPanelOpen) return;
   const textInput = document.getElementById("merit-text-input") as HTMLInputElement | null;
   const bigNum = document.getElementById("merit-big-number");
   const totalText = document.getElementById("merit-total-count-text");
@@ -1826,37 +1887,39 @@ function triggerMeritHit(engine: PetEngine): void {
   updateHistoryRecord();
   updateMeritPanelState();
 
-  // 1. 面板内大数字跳动动画
-  const bigNum = document.getElementById("merit-big-number");
-  if (bigNum) {
-    bigNum.classList.remove("bounce");
-    void bigNum.offsetWidth;
-    bigNum.classList.add("bounce");
-    window.setTimeout(() => bigNum.classList.remove("bounce"), 100);
-  }
+  if (isMeritPanelOpen) {
+    // 1. 面板内大数字跳动动画
+    const bigNum = document.getElementById("merit-big-number");
+    if (bigNum) {
+      bigNum.classList.remove("bounce");
+      void bigNum.offsetWidth;
+      bigNum.classList.add("bounce");
+      window.setTimeout(() => bigNum.classList.remove("bounce"), 100);
+    }
 
-  // 2. 面板内静态切片敲击动效
-  const imgBox = document.querySelector(".merit-pet-image-box");
-  if (imgBox) {
-    imgBox.classList.remove("hitting");
-    void (imgBox as HTMLElement).offsetWidth;
-    imgBox.classList.add("hitting");
-    window.setTimeout(() => imgBox.classList.remove("hitting"), 150);
-  }
+    // 2. 面板内静态切片敲击动效
+    const imgBox = document.querySelector(".merit-pet-image-box");
+    if (imgBox) {
+      imgBox.classList.remove("hitting");
+      void (imgBox as HTMLElement).offsetWidth;
+      imgBox.classList.add("hitting");
+      window.setTimeout(() => imgBox.classList.remove("hitting"), 150);
+    }
 
-  // 3. 面板内部飘字气泡
-  const panelFloatContainer = document.getElementById("merit-panel-floating-container");
-  if (panelFloatContainer) {
-    const floatEl = document.createElement("span");
-    floatEl.className = "panel-float-text";
-    const randomOffset = Math.round((Math.random() - 0.5) * 45);
-    floatEl.style.left = `calc(50% + ${randomOffset}px - 20px)`;
-    floatEl.style.top = "15px";
-    floatEl.textContent = `${text} ${sign}${val}`;
-    panelFloatContainer.appendChild(floatEl);
-    window.setTimeout(() => {
-      floatEl.remove();
-    }, 1200);
+    // 3. 面板内部飘字气泡
+    const panelFloatContainer = document.getElementById("merit-panel-floating-container");
+    if (panelFloatContainer) {
+      const floatEl = document.createElement("span");
+      floatEl.className = "panel-float-text";
+      const randomOffset = Math.round((Math.random() - 0.5) * 45);
+      floatEl.style.left = `calc(50% + ${randomOffset}px - 20px)`;
+      floatEl.style.top = "15px";
+      floatEl.textContent = `${text} ${sign}${val}`;
+      panelFloatContainer.appendChild(floatEl);
+      window.setTimeout(() => {
+        floatEl.remove();
+      }, 1200);
+    }
   }
 
   // 4. 播放动画与木鱼声音
@@ -1982,6 +2045,24 @@ function stopCurrentPetActivitiesImmediately(): void {
 
 let meritOrigWindowPos: { x: number; y: number } | null = null;
 
+function ensureMeritPreview(): void {
+  const visual = document.getElementById("merit-panel-pet-visual");
+  const mainEngine = (window as any).__petEngine as PetEngine | undefined;
+  if (visual && mainEngine && !(window as any).__meritPanelEngine) {
+    const preview = mainEngine.createPreview(visual);
+    (window as any).__meritPanelEngine = preview;
+    preview.applyState(preview.hasState("merit") ? "merit" : "idle");
+  }
+}
+
+function disposeMeritPreview(): void {
+  const preview = (window as any).__meritPanelEngine as PetEngine | undefined;
+  preview?.destroy();
+  delete (window as any).__meritPanelEngine;
+  const visual = document.getElementById("merit-panel-pet-visual");
+  if (visual) visual.style.backgroundImage = "";
+}
+
 async function showMeritPanel(): Promise<void> {
   const panel = document.getElementById("merit-panel") as HTMLElement | null;
   const pet = document.getElementById("pet-container");
@@ -1995,7 +2076,7 @@ async function showMeritPanel(): Promise<void> {
     console.error("Failed to record original window position:", err);
   }
   
-  updateMeritPanelState();
+  updateMeritPanelState(true);
   
   // 1. 隐藏原本的桌宠自身防视觉重合
   if (pet) {
@@ -2005,6 +2086,7 @@ async function showMeritPanel(): Promise<void> {
 
   // 2. 显示大面板并归位
   panel.style.display = "block";
+  ensureMeritPreview();
   panel.style.left = "15px";
   panel.style.top = "15px";
 
@@ -2073,6 +2155,7 @@ async function hideMeritPanel(): Promise<void> {
   if (!panel) return;
 
   panel.style.display = "none";
+  disposeMeritPreview();
 
   // 关闭打开的侧滑抽屉
   document.getElementById("merit-history-drawer")?.classList.remove("open");
@@ -2427,60 +2510,44 @@ function setupFocusPanel(engine: PetEngine): void {
 }
 
 function setupManagerSettingsSync(): void {
-  let lastScale = getPetSizeScale();
-  let lastAlwaysOnTop = isAlwaysOnTop;
-  let lastPrimaryPetId = getPrimaryPetId();
-  let lastPetAssetsVersion = localStorage.getItem(LS_PET_ASSETS_VERSION) || "";
-  let lastMusicRhythmSyncMode = getMusicRhythmSyncMode();
-  window.setInterval(() => {
-    const nextScale = getPetSizeScale();
-    if (Math.abs(nextScale - lastScale) > 0.001) {
-      lastScale = nextScale;
-      void applyPetSizeScale(nextScale);
+  const onStorage = (event: StorageEvent): void => {
+    if (event.key === LS_PET_SIZE_SCALE) {
+      void applyPetSizeScale();
     }
 
-    const nextAlwaysOnTop = localStorage.getItem("pet-always-on-top") !== "false";
-    if (nextAlwaysOnTop !== lastAlwaysOnTop) {
-      lastAlwaysOnTop = nextAlwaysOnTop;
-      isAlwaysOnTop = nextAlwaysOnTop;
-      void getCurrentWindow().setAlwaysOnTop(nextAlwaysOnTop);
+    if (event.key === "pet-always-on-top") {
+      isAlwaysOnTop = localStorage.getItem("pet-always-on-top") !== "false";
+      void getCurrentWindow().setAlwaysOnTop(isAlwaysOnTop);
     }
 
-    const nextMusicRhythmSyncMode = getMusicRhythmSyncMode();
-    if (nextMusicRhythmSyncMode !== lastMusicRhythmSyncMode) {
-      lastMusicRhythmSyncMode = nextMusicRhythmSyncMode;
+    if (event.key === LS_MUSIC_RHYTHM_SYNC_MODE) {
       const engine = (window as any).__petEngine as PetEngine | undefined;
       engine?.refreshCurrentAnimationTiming();
     }
 
-    const nextPrimaryPetId = getPrimaryPetId();
-    const nextPetAssetsVersion = localStorage.getItem(LS_PET_ASSETS_VERSION) || "";
-    const shouldReloadPrimaryPet = getCurrentWindow().label === "pet" && nextPrimaryPetId !== lastPrimaryPetId;
-    const shouldReloadEditedAssets = nextPetAssetsVersion !== lastPetAssetsVersion;
-    if (shouldReloadPrimaryPet || shouldReloadEditedAssets) {
-      lastPrimaryPetId = nextPrimaryPetId;
-      lastPetAssetsVersion = nextPetAssetsVersion;
-      void loadPetAssets().then(({ spritesheetUrl, manifest }) => {
-        const atlas = atlasFromManifest(manifest);
-        const fullUrl = `${spritesheetUrl}${spritesheetUrl.includes("?") ? "&" : "?"}v=${Date.now()}`;
-        
-        const engine = (window as any).__petEngine as PetEngine | undefined;
-        engine?.setAtlas(atlas);
-        engine?.setSpritesheet(fullUrl);
-        
-        const meritEngine = (window as any).__meritPanelEngine as PetEngine | undefined;
-        if (meritEngine) {
-          meritEngine.setAtlas(atlas);
-          meritEngine.setSpritesheet(fullUrl);
-          if (meritEngine.hasState("merit")) {
-            meritEngine.applyState("merit");
-          } else {
-            meritEngine.applyState("idle");
-          }
-        }
-      });
-    }
-  }, 600);
+    const shouldReloadPrimaryPet = event.key === LS_PRIMARY_PET_ID
+      && getCurrentWindow().label === "pet";
+    const shouldReloadEditedAssets = event.key === LS_PET_ASSETS_VERSION;
+    if (!shouldReloadPrimaryPet && !shouldReloadEditedAssets) return;
+
+    void loadPetAssets().then(({ spritesheetUrl, manifest }) => {
+      const atlas = atlasFromManifest(manifest);
+      const fullUrl = `${spritesheetUrl}${spritesheetUrl.includes("?") ? "&" : "?"}v=${Date.now()}`;
+      const engine = (window as any).__petEngine as PetEngine | undefined;
+      engine?.setAtlas(atlas);
+      engine?.setSpritesheet(fullUrl);
+
+      const meritEngine = (window as any).__meritPanelEngine as PetEngine | undefined;
+      if (meritEngine) {
+        meritEngine.setAtlas(atlas);
+        meritEngine.setSpritesheet(fullUrl);
+        meritEngine.applyState(meritEngine.hasState("merit") ? "merit" : "idle");
+      }
+    }).catch((error) => console.warn("pet assets refresh failed:", error));
+  };
+
+  window.addEventListener("storage", onStorage);
+  window.addEventListener("pagehide", () => window.removeEventListener("storage", onStorage), { once: true });
 }
 
 async function restoreSavedSummonedPets(): Promise<void> {
@@ -3347,49 +3414,69 @@ function stopKeyboardCompanion(engine: PetEngine): void {
 }
 
 function setupKeyboardCompanion(engine: PetEngine): void {
-  window.addEventListener("storage", (event) => {
-    if (event.key === LS_KEYBOARD_COMPANION_ENABLED && !isKeyboardCompanionEnabled()) {
-      stopKeyboardCompanion(engine);
-    }
-  });
-
-  keyboardCompanionTimerId = window.setInterval(() => {
+  const applyKeyboardActivity = (active: boolean): void => {
     if (shouldPauseKeyboardCompanion()) {
       stopKeyboardCompanion(engine);
       return;
     }
+    if (active) {
+      keyboardCompanionActiveUntil = Date.now() + 1200;
+      const state = keyboardCompanionState(engine);
+      if (engine.currentState !== state) engine.applyState(state);
+      isKeyboardCompanionActive = true;
+      lastActivityTime = Date.now();
+    } else if (isKeyboardCompanionActive && Date.now() > keyboardCompanionActiveUntil) {
+      stopKeyboardCompanion(engine);
+    }
+  };
+  const stopPolling = (): void => {
+    if (keyboardCompanionTimerId !== null) {
+      window.clearInterval(keyboardCompanionTimerId);
+      keyboardCompanionTimerId = null;
+    }
+    stopKeyboardCompanion(engine);
+  };
+  const startPolling = (): void => {
+    if (!ownsNativeActivityPolling || keyboardCompanionTimerId !== null
+      || !isKeyboardCompanionEnabled() || !isTauriRuntime()) return;
 
-    void invoke<boolean>("is_keyboard_active")
-      .then((active) => {
-        if (shouldPauseKeyboardCompanion()) {
-          stopKeyboardCompanion(engine);
-          return;
-        }
+    let inFlight = false;
+    keyboardCompanionTimerId = window.setInterval(() => {
+      if (inFlight || !isKeyboardCompanionEnabled()) return;
+      inFlight = true;
+      void invoke<boolean>("is_keyboard_active")
+        .then((active) => {
+          nativeActivityChannel?.postMessage({ type: "keyboard", active });
+          applyKeyboardActivity(active);
+        })
+        .catch((err) => {
+          console.warn("keyboard companion polling failed:", err);
+          stopPolling();
+        })
+        .finally(() => { inFlight = false; });
+    }, 180);
+  };
 
-        if (active) {
-          keyboardCompanionActiveUntil = Date.now() + 1200;
-          const state = keyboardCompanionState(engine);
-          if (engine.currentState !== state) {
-            engine.applyState(state);
-          }
-          isKeyboardCompanionActive = true;
-          lastActivityTime = Date.now();
-          return;
-        }
+  const handleStorage = (event: StorageEvent): void => {
+    if (event.key !== LS_KEYBOARD_COMPANION_ENABLED) return;
+    if (isKeyboardCompanionEnabled()) startPolling();
+    else stopPolling();
+  };
+  window.addEventListener("storage", handleStorage);
 
-        if (isKeyboardCompanionActive && Date.now() > keyboardCompanionActiveUntil) {
-          stopKeyboardCompanion(engine);
-        }
-      })
-      .catch((err) => {
-        console.warn("keyboard companion polling failed:", err);
-        if (keyboardCompanionTimerId !== null) {
-          window.clearInterval(keyboardCompanionTimerId);
-          keyboardCompanionTimerId = null;
-        }
-        stopKeyboardCompanion(engine);
-      });
-  }, 180);
+  if (!ownsNativeActivityPolling && nativeActivityChannel) {
+    const handleActivity = (event: MessageEvent<{ type?: string; active?: boolean }>): void => {
+      if (event.data.type === "keyboard" && typeof event.data.active === "boolean") {
+        applyKeyboardActivity(event.data.active);
+      }
+    };
+    nativeActivityChannel.addEventListener("message", handleActivity);
+    window.addEventListener("pagehide", () => {
+      nativeActivityChannel.removeEventListener("message", handleActivity);
+    }, { once: true });
+  } else {
+    startPolling();
+  }
 }
 
 function isElementVisible(el: HTMLElement): boolean {
@@ -3459,6 +3546,37 @@ function setupCursorPassthrough(): void {
   let inFlight = false;
   let cachedScaleFactor = 1;
   let lastScaleRefreshAt = 0;
+  let cachedWindowPosition: PhysicalPosition | null = null;
+  let unlistenMoved: (() => void) | null = null;
+  let unlistenScaleChanged: (() => void) | null = null;
+  const initialPosition = appWindow.outerPosition().then((position) => {
+    cachedWindowPosition = position;
+    return position;
+  });
+
+  void initialPosition
+    .then(() => appWindow.onMoved(({ payload }) => { cachedWindowPosition = payload; }))
+    .then((unlisten) => {
+      if (isExiting) unlisten();
+      else unlistenMoved = unlisten;
+    })
+    .catch((error) => console.warn("window move listener failed:", error));
+  void appWindow.onScaleChanged(({ payload }) => {
+    cachedScaleFactor = payload.scaleFactor;
+    lastScaleRefreshAt = Date.now();
+  }).then((unlisten) => {
+    if (isExiting) unlisten();
+    else unlistenScaleChanged = unlisten;
+  }).catch((error) => console.warn("scale change listener failed:", error));
+
+  const cleanup = (): void => {
+    unlistenMoved?.();
+    unlistenMoved = null;
+    unlistenScaleChanged?.();
+    unlistenScaleChanged = null;
+  };
+  window.addEventListener("pagehide", cleanup, { once: true });
+  window.addEventListener("beforeunload", cleanup, { once: true });
 
   window.setInterval(() => {
     if (isExiting || inFlight) return;
@@ -3472,10 +3590,13 @@ function setupCursorPassthrough(): void {
           return scaleFactor;
         })
       : Promise.resolve(cachedScaleFactor);
+    const positionPromise = cachedWindowPosition
+      ? Promise.resolve(cachedWindowPosition)
+      : initialPosition;
 
     void Promise.all([
       cursorPosition(),
-      appWindow.outerPosition(),
+      positionPromise,
       scalePromise,
     ]).then(([cursor, position, scaleFactor]) => {
       updateLastKnownCursor(cursor.x, cursor.y);
@@ -3491,7 +3612,7 @@ function setupCursorPassthrough(): void {
     }).finally(() => {
       inFlight = false;
     });
-  }, 96);
+  }, 160);
 }
 
 // ── Idle Roaming Physics ──
@@ -3998,7 +4119,7 @@ function chooseLeapTarget(state: RoamState): RoamPlatform | null {
 function chooseNextRoamAction(engine: PetEngine, state: RoamState, now: number): void {
   if (now < state.nextDecisionAt) return;
 
-  const activityLevel = localStorage.getItem("pet_activity_level") || "middle";
+  const activityLevel = localStorage.getItem("pet_activity_level") || "quiet";
   let decision = weightedRoamDecision();
 
   if (activityLevel === "quiet") {
@@ -4308,7 +4429,7 @@ async function tickIdleRoaming(engine: PetEngine, state: RoamState, now: number)
     if (state.action === "fall" || state.action === "jump") setRoamAction(engine, state, "idle");
   }
 
-  const activityLevel = localStorage.getItem("pet_activity_level") || "middle";
+  const activityLevel = localStorage.getItem("pet_activity_level") || "quiet";
   if (!pauseRoamDecisions && activityLevel === "active" && now >= state.nextTeleportAt) {
     if (Math.random() < ROAM_ACTIVE_TELEPORT_CHANCE) {
       const teleported = await triggerActiveTeleport(engine, state);
@@ -4435,8 +4556,20 @@ async function setupIdleRoaming(engine: PetEngine): Promise<void> {
   };
 
   const tick = (now: number) => {
-    void tickIdleRoaming(engine, state, now).finally(() => {
-      if (!isExiting) window.requestAnimationFrame(tick);
+    void tickIdleRoaming(engine, state, now).catch((error) => {
+      console.warn("Pet roaming tick failed:", error);
+    }).finally(() => {
+      if (isExiting) return;
+      const settled = state.grounded
+        && Math.abs(state.vx) < 0.5
+        && Math.abs(state.vy) < 0.5
+        && ["idle", "waiting", "review"].includes(state.action)
+        && !isMouseDown
+        && !hasStartedDragging
+        && !isDraggingInProgress
+        && !isCatWalkMode;
+      if (settled) window.setTimeout(() => tick(performance.now()), 300);
+      else window.requestAnimationFrame(tick);
     });
   };
   window.requestAnimationFrame(tick);
@@ -4567,7 +4700,8 @@ async function loadPetAssets(): Promise<{ spritesheetUrl: string; manifest: PetM
         }
         : content;
       const spritesheetPath = `${petDir}/${content.spritesheetPath}`;
-      const url = `${convertFileSrc(spritesheetPath)}?v=${Date.now()}`;
+      const version = localStorage.getItem(LS_PET_ASSETS_VERSION) || "0";
+      const url = `${convertFileSrc(spritesheetPath)}?v=${encodeURIComponent(version)}`;
       console.log("Loading project pet", {
         requestedPetId: projectPetId,
         manifestId: manifest.id,
@@ -4898,7 +5032,7 @@ async function setupContextMenu(engine: PetEngine): Promise<void> {
   salaryButton.addEventListener("click", () => {
     hideMenu();
     localStorage.setItem(LS_MANAGER_REQUESTED_SECTION, "salary");
-    void invoke("open_manager_window");
+    void invoke("open_manager_window", { section: "salary" });
   });
 
   meritButton.addEventListener("click", () => {
@@ -4991,35 +5125,14 @@ function setupEyeTracking(): void {
 // ── Bio-Clock Idle Mechanism ──
 
 function setupBioClock(engine: PetEngine): void {
-  let lastNightHour = -1;
-
   setInterval(() => {
     if (isExiting || isMouseDown || hasStartedDragging || isFocusMode || isMeritMode) return;
-
-    // 23:00 late night trigger
-    const now = new Date();
-    if (now.getHours() === 23 && lastNightHour !== 23) {
-      lastNightHour = 23;
-      engine.applyState("review");
-      showSpeech("已经是晚上 23:00 啦，夜深了，早点休息，明天也要元气满满哦！", 8000);
-    }
-    if (now.getHours() !== 23) {
-      lastNightHour = -1;
-    }
 
     const elapsed = Date.now() - lastActivityTime;
     const state = engine.currentState;
 
     if (state === "idle" && elapsed > 600_000) {
       engine.applyState("waiting");
-    } else if (state === "idle" && elapsed > 300_000) {
-      engine.applyState("review");
-      setTimeout(() => {
-        if (!isExiting && !isMeritMode && engine.currentState === "review") {
-          engine.applyState("idle");
-          lastActivityTime = Date.now();
-        }
-      }, 3000);
     }
   }, 1000);
 }
@@ -5047,8 +5160,9 @@ function setupWakeUp(engine: PetEngine): void {
 
 // ── Warm Quotes Engine ──
 
-function checkSpecialDayAndTime(): string {
+async function checkSpecialDayAndTime(): Promise<string> {
   const now = new Date();
+  const { Solar } = await import("lunar-javascript");
   const solar = Solar.fromDate(now);
   const lunar = solar.getLunar();
 
@@ -5432,22 +5546,11 @@ async function main(): Promise<void> {
   const engine = new PetEngine(spriteEl, atlasFromManifest(manifest), spritesheetUrl);
   (window as any).__petEngine = engine;
   
-  const meritVisualEl = document.getElementById("merit-panel-pet-visual");
-  if (meritVisualEl) {
-    const meritEngine = new PetEngine(meritVisualEl, atlasFromManifest(manifest), spritesheetUrl);
-    (window as any).__meritPanelEngine = meritEngine;
-    if (meritEngine.hasState("merit")) {
-      meritEngine.applyState("merit");
-    } else {
-      meritEngine.applyState("idle");
-    }
-  }
-
   await applyPetSizeScale();
 
   // Boot ceremony: wave then idle, with speech bubble
   engine.applyState("waving");
-  showSpeech(checkSpecialDayAndTime(), 5000);
+  void checkSpecialDayAndTime().then((text) => showSpeech(text, 5000));
   setTimeout(() => {
     if (!isExiting) engine.applyState("idle");
   }, 5000);
@@ -5475,6 +5578,7 @@ async function main(): Promise<void> {
   void restoreSavedSummonedPets();
 
   const stopActivitiesOnWindowExit = () => {
+    systemAudioPoller.stop();
     if (salaryTickerTimerId) {
       clearInterval(salaryTickerTimerId);
       salaryTickerTimerId = null;
