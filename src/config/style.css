@@ -1901,62 +1901,15 @@ select {
   align-items: center;
 }
 
-.model-control {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(160px, 220px) auto;
-  gap: 8px;
-  align-items: center;
-}
-
-.model-control select[hidden] {
-  display: none;
-}
-
-.api-key-control {
-  grid-template-columns: minmax(0, 1fr) auto auto;
-}
-
 .inline-button {
   height: 38px;
+  padding: 0 12px;
   border: 1px solid #d7c8ac;
   border-radius: 8px;
   background: #fffaf0;
   color: #443c30;
   cursor: pointer;
   font-weight: 800;
-}
-
-.inline-button {
-  padding: 0 12px;
-}
-
-.icon-inline-button {
-  display: grid;
-  place-items: center;
-  width: 38px;
-  padding: 0;
-}
-
-.eye-icon {
-  width: 22px;
-  height: 22px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.icon-inline-button .eye-hide {
-  display: none;
-}
-
-.icon-inline-button.is-visible .eye-show {
-  display: none;
-}
-
-.icon-inline-button.is-visible .eye-hide {
-  display: block;
 }
 
 .inline-button:hover {
@@ -1976,32 +1929,12 @@ textarea {
   min-height: 90px;
 }
 
-.api-config-fields {
-  display: grid;
-  gap: 12px;
-  padding-top: 2px;
-}
-
-.api-config-fields[hidden] {
-  display: none;
-}
-
 .full-field {
   display: grid;
   gap: 6px;
   color: #756d60;
   font-size: 12px;
   font-weight: 700;
-}
-
-.api-config-status {
-  min-height: 18px;
-  color: #667160;
-  font-size: 12px;
-}
-
-.api-config-status.error {
-  color: #b73b2f;
 }
 
 @media (max-width: 980px) {
@@ -2651,18 +2584,6 @@ textarea {
   gap: 9px;
   color: var(--text-muted);
 }
-
-.settings-panel .persona-editor {
-  margin-top: 12px;
-}
-
-.settings-panel .api-config-fields {
-  gap: 16px;
-  margin-top: 16px;
-  padding-top: 16px;
-  border-top: 1px solid #f0e8d8;
-}
-
 .settings-panel select,
 .form-grid input,
 .full-field input {
@@ -2678,10 +2599,6 @@ textarea {
   color: var(--text);
 }
 
-.icon-inline-button {
-  width: 46px;
-}
-
 .inline-button:hover {
   border-color: var(--moss);
   color: var(--pine);
@@ -2689,10 +2606,6 @@ textarea {
 
 .settings-panel textarea {
   min-height: 96px;
-}
-
-.api-config-status {
-  color: var(--text-muted);
 }
 
 .salary-settings {
@@ -3033,16 +2946,6 @@ textarea {
   .settings-panel .form-grid label,
   .settings-panel .full-field {
     gap: 7px;
-  }
-
-  .settings-panel .persona-editor {
-    margin-top: 10px;
-  }
-
-  .settings-panel .api-config-fields {
-    gap: 12px;
-    margin-top: 12px;
-    padding-top: 12px;
   }
 
   .settings-panel textarea {

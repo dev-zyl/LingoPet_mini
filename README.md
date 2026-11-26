@@ -2,7 +2,7 @@
 
 [English](README_en.md)
 
-> 一个轻量、可扩展的 Tauri 桌面宠物应用。它把透明桌宠、多宠物管理、AI 对话、提醒待办、专注计时、功德木鱼、音乐律动、宠物市场和本地动作创作工具整合在同一个桌面陪伴体验里。
+> 一个轻量、可扩展的 Tauri 桌面宠物应用。它把透明桌宠、多宠物管理、语录互动、提醒待办、专注计时、功德木鱼、音乐律动、宠物市场和本地动作创作工具整合在同一个桌面陪伴体验里。
 
 LingoPet 基于 Tauri v2 + Rust 后端 + Vite/TypeScript 前端构建。桌宠窗口保持透明、无边框、置顶和小尺寸；管理面板负责宠物下载、召唤、编辑和设置。前端使用原生 DOM + CSS，没有引入 React/Vue，也没有用 Canvas/WebGL 渲染桌宠主体。
 
@@ -33,11 +33,8 @@ LingoPet 基于 Tauri v2 + Rust 后端 + Vite/TypeScript 前端构建。桌宠�
 - 支持导入横版动作图，把一组帧写入功德、专注或音乐律动动作行。
 - 动作编辑和导入结果保存在本地宠物包中；社区分享和工坊浏览目前不提供。
 
-### AI 对话与提醒
+### 提醒与陪伴
 
-- 支持 OpenAI 兼容接口：填写 Endpoint、API Key 和模型名即可使用。
-- API Key 在桌面应用中优先保存到系统凭据，不再长期明文保存在 localStorage。
-- 对话模式分为「基础闲聊」和「全面觉醒」；全面觉醒可选择阳光、温柔、高冷、傲娇、毒舌、腹黑或自定义人格。
 - 右键可打开待办和定时提醒面板。待办保存到本地，提醒支持秒/分钟/小时和单次/循环提醒。
 
 ### 专注、功德与音乐律动
@@ -73,18 +70,6 @@ LingoPet 基于 Tauri v2 + Rust 后端 + Vite/TypeScript 前端构建。桌宠�
 | 右键 > 功德模式 | 打开功德木鱼面板 |
 | 右键 > 音乐律动 | 开启或关闭音乐律动 |
 | 拖文件到宠物身上 | 将文件送入系统回收站 |
-
-### 配置 AI 对话
-
-打开「桌宠管理 > 设置 > 对话模式 > 模式 > 全面觉醒」，填写：
-
-| 字段 | 说明                                   |
-| --- |--------------------------------------|
-| 大模型地址 | OpenAI 兼容 Chat Completions Endpoint  |
-| API Key | 服务商提供的密钥，桌面应用会保存到系统凭据                |
-| 模型名称 | 点击自动获取，可以选择支持的模型名称，如 `gpt-3.5-turbo` |                         |
-
-可以点击「测试」验证连通性，也可以点击「自动获取」尝试从接口读取模型列表。免费 API 获取教程见 [docs/getAPI.md](docs/getAPI.md)。
 
 ## 宠物包格式
 
@@ -146,7 +131,7 @@ cargo check
 ## 技术栈
 
 - **桌面运行时**：Tauri v2
-- **后端**：Rust、Tauri commands、系统托盘、keyring、trash、updater、autostart、dialog/opener/process 插件
+- **后端**：Rust、Tauri commands、系统托盘、trash、updater、autostart、dialog/opener/process 插件
 - **前端**：Vite + TypeScript + 原生 DOM + CSS
 - **宠物渲染**：CSS `background-position` + TypeScript 计时驱动雪碧图
 - **音效**：HTML5 `Audio` + Vite 静态资源

@@ -11,7 +11,7 @@ LingoPet 技术白皮书 -- 面向开发者和贡献者。
 | 渲染 | DOM + CSS 背景定位，TypeScript 定时器驱动宠物动画 |
 | 日历 | 按需异步加载 lunar-javascript (节气、农历) |
 | 音频 | HTML5 Audio API |
-| API | OpenAI 兼容 chat completions 格式 |
+| 网络服务 | GitHub 静态宠物市场、一言语录 |
 | 构建 | Cargo (Rust) + Vite (前端) |
 | 安装包 | NSIS (可自定义安装目录) |
 
@@ -139,25 +139,6 @@ let isDraggingInProgress = false;
 
 另有自定义性格面板，可自行编写性格提示词。
 
-## 混合对话模式
-
-两种对话引擎，智能路由：
-
-- **基础模式** -- 从 Hitokoto API 获取随机语句，轻量无配置
-- **觉醒模式** -- 连接任意 OpenAI 兼容 LLM API，动态性格对话
-
-觉醒模式中，首次点击触发完整 LLM 回复（组装系统提示词，含性格 + 时间上下文）。后续点击回落到 Hitokoto 语录，10 分钟冷却后可再次触发 LLM。兼顾 API 成本与"首次接触"的仪式感。
-
-## API 配置
-
-毛玻璃设置面板，支持连接任意 OpenAI 兼容 API 端点：
-
-- **Endpoint** -- 自动修正 URL：缺失 `/v1` 时自动补全，缺失 `/chat/completions` 时自动追加
-- **API Key** -- 存储在 localStorage，密码输入框
-- **Model** -- 可配置模型名（默认 `gpt-3.5-turbo`）
-
-"保存"按钮会发送一个最小 POST 请求（`max_tokens: 1`）验证端点、Key 和模型的连通性。绿色表示成功，红色表示配置有误。
-
 ## GitHub 提交监控
 
 关联 GitHub 账号后：
@@ -239,7 +220,6 @@ feMorphology (erode 1.5px) -> feGaussianBlur (0.5) -> feColorMatrix (alpha harde
 - 自定义代办 -- 打开代办/提醒面板
 - 专注计时器子菜单 -- 预设时长
 - 音量控制
-- 对话模式子菜单：基础闲聊(Hitokoto) / 觉醒模式(6种性格 + 自定义) / 接入 API / 关联 GitHub
 - 设置子菜单：开机自启动 / 窗口置顶 / 导入宠物(.zip)
 - 退出（播放"失败"动画后退出）
 
@@ -310,7 +290,7 @@ spritesheet.webp      -- 精灵图
 
 ## 持久化
 
-所有用户偏好（API 配置、对话模式、性格、音量、GitHub 用户名、窗口置顶、代办）通过 localStorage 跨会话持久化。
+用户偏好（音量、GitHub 用户名、窗口置顶、待办等）通过 localStorage 跨会话持久化。
 
 ## 许可证
 

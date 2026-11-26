@@ -6,13 +6,9 @@ LingoPet 主要把设置和用户数据保存在本地。只有在用户启用�
 
 应用可能会在 `localStorage` 中保存以下内容：
 
-- API endpoint 和模型名
-- 对话模式、人格模式和自定义人格
 - 用于 GitHub 提交监控的 GitHub 用户名
 - TODO、备忘和提醒数据
 - 当前宠物选择、窗口置顶、宠物大小、音量等偏好
-
-在 Tauri 桌面运行时，API Key 会通过 Rust 后端保存到操作系统 keyring。浏览器开发环境或旧版本迁移场景可能使用 `localStorage`。
 
 导入、编辑或生成的宠物资源会保存在本机，包括项目宠物、生成图片和精灵图。
 
@@ -20,12 +16,9 @@ LingoPet 主要把设置和用户数据保存在本地。只有在用户启用�
 
 根据用户启用的功能，应用可能请求以下服务：
 
-- 用户自己配置的 OpenAI 兼容接口：用于 AI 对话、意图识别和 API 连通性测试。
 - GitHub public user / public events 接口：用于提交监控。应用只读取公开事件。
 - 一言接口 `https://v1.hitokoto.cn`：用于获取语录文本。
 - GitHub Raw、jsDelivr 等宠物市场资源接口，以及用户主动配置的其它服务。
-
-应用不会把用户的 API Key 发送给 LingoPet 服务器。API Key 只会在测试或使用对话功能时发送给用户自己配置的 endpoint。
 
 ## 文件拖入行为
 

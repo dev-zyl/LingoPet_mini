@@ -135,12 +135,6 @@ const MARKET_INDEX_ENDPOINTS = [
   `https://raw.gitmirror.com/${MARKET_REPO_OWNER}/${MARKET_REPO_NAME}/main/${MARKET_INDEX_PATH}`,
 ];
 const LS_PET_SIZE_SCALE = "pet_size_scale";
-const LS_API_ENDPOINT = "pet_api_endpoint";
-const LS_API_KEY = "pet_api_key";
-const LS_API_MODEL = "pet_api_model";
-const LS_CHAT_MODE = "pet_chat_mode";
-const LS_PERSONA_MODE = "pet_persona_mode";
-const LS_CUSTOM_PERSONA = "pet_custom_persona_text";
 const LS_MUSIC_RHYTHM_SYNC_MODE = "pet_music_rhythm_sync_mode";
 const LS_ALLOW_MULTIPLE_PETS = "pet_allow_multiple_instances";
 const LS_PRIMARY_PET_ID = "pet_primary_project_id";
@@ -152,7 +146,6 @@ const LS_PET_WINDOW_STATE_VERSION = "pet_window_state_version";
 const LS_PET_VOLUME = "pet-volume";
 const LS_SPEECH_BUBBLE_STYLE = "pet_speech_bubble_style";
 const LS_PET_GRAVITY_ENABLED = "pet_gravity_enabled";
-const LS_CODEX_MONITOR_ENABLED = "pet_codex_monitor_enabled";
 const LS_KEYBOARD_COMPANION_ENABLED = "pet_keyboard_companion_enabled";
 const LS_SALARY_SETTINGS = "pet_salary_settings";
 const LS_MANAGER_REQUESTED_SECTION = "pet_manager_requested_section";
@@ -302,7 +295,6 @@ const els = {
   alwaysTopToggle: document.getElementById("always-top-toggle") as HTMLInputElement,
   gravityModeToggle: document.getElementById("gravity-mode-toggle") as HTMLInputElement,
   keyboardCompanionToggle: document.getElementById("keyboard-companion-toggle") as HTMLInputElement,
-  codexMonitorToggle: document.getElementById("codex-monitor-toggle") as HTMLInputElement,
   salaryEnabledToggle: document.getElementById("salary-enabled-toggle") as HTMLInputElement,
   salaryMonthlyInput: document.getElementById("salary-monthly-input") as HTMLInputElement,
   salaryWorkDaysInput: document.getElementById("salary-workdays-input") as HTMLInputElement,
@@ -325,20 +317,6 @@ const els = {
   volumeSlider: document.getElementById("manager-volume-slider") as HTMLInputElement,
   volumeInput: document.getElementById("manager-volume-input") as HTMLInputElement,
   volumeText: document.getElementById("manager-volume-text") as HTMLSpanElement,
-  chatMode: document.getElementById("chat-mode-select") as HTMLSelectElement,
-  personaField: document.getElementById("persona-setting-field") as HTMLLabelElement,
-  persona: document.getElementById("persona-select") as HTMLSelectElement,
-  customPersonaField: document.getElementById("custom-persona-field") as HTMLLabelElement,
-  customPersona: document.getElementById("custom-persona-input") as HTMLTextAreaElement,
-  apiConfigFields: document.getElementById("api-config-fields") as HTMLDivElement,
-  apiEndpoint: document.getElementById("api-endpoint-input") as HTMLInputElement,
-  apiKey: document.getElementById("api-key-input") as HTMLInputElement,
-  apiModel: document.getElementById("api-model-input") as HTMLInputElement,
-  apiModelSelect: document.getElementById("api-model-select") as HTMLSelectElement,
-  fetchModels: document.getElementById("fetch-models-btn") as HTMLButtonElement,
-  toggleApiKeyVisibility: document.getElementById("toggle-api-key-visibility") as HTMLButtonElement,
-  testApi: document.getElementById("test-api-btn") as HTMLButtonElement,
-  apiConfigStatus: document.getElementById("api-config-status") as HTMLParagraphElement,
   onlinePetCount: document.getElementById("online-pet-count") as HTMLElement,
   onlinePetAvatars: document.getElementById("online-pet-avatars") as HTMLDivElement,
   onlinePetAction: document.getElementById("online-pet-action") as HTMLButtonElement,
@@ -521,27 +499,6 @@ function isTauriRuntime(): boolean {
   return "__TAURI_INTERNALS__" in window;
 }
 
-async function saveApiKey(key: string): Promise<void> {
-  if (!isTauriRuntime()) {
-    if (key) localStorage.setItem(LS_API_KEY, key);
-    else localStorage.removeItem(LS_API_KEY);
-    return;
-  }
-  if (key) {
-    await invoke("set_api_key", { key });
-    localStorage.removeItem(LS_API_KEY);
-  } else {
-    await invoke("delete_api_key");
-  }
-}
-
-async function getApiKey(): Promise<string> {
-  if (!isTauriRuntime()) {
-    return localStorage.getItem(LS_API_KEY) || "";
-  }
-  return await invoke<string | null>("get_api_key") || "";
-}
-
 interface ActiveMessage {
   id: string;
   type: "success" | "error" | "info";
@@ -642,11 +599,6 @@ function updateEditorZoomControls(percent: number): void {
   applyCurrentFrameContentScale(next);
 }
 
-function setApiConfigStatus(message = "", isError = false): void {
-  els.apiConfigStatus.textContent = message;
-  els.apiConfigStatus.classList.toggle("error", isError);
-}
-
 function setUpdateStatus(message: string, isError = false): void {
   els.updateStatus.textContent = message;
   els.updateStatus.classList.toggle("error", isError);
@@ -718,132 +670,6 @@ async function installAppUpdate(): Promise<void> {
     setUpdateStatus(`安装更新失败：${message}`, true);
     els.checkUpdate.disabled = false;
     els.installUpdate.disabled = false;
-  }
-}
-
-function normalizeApiEndpoint(value: string): string {
-  const endpoint = value.trim().replace(/\/+$/, "");
-  if (!endpoint) return "";
-  return endpoint.endsWith("/chat/completions") ? endpoint : `${endpoint}/v1/chat/completions`;
-}
-
-function updateApiConfigVisibility(): void {
-  const isAwaken = els.chatMode.value === "awaken";
-  els.apiConfigFields.hidden = !isAwaken;
-}
-
-function updatePersonaVisibility(): void {
-  const isAwaken = els.chatMode.value === "awaken";
-  const isCustomPersona = els.persona.value === "custom";
-  els.personaField.hidden = !isAwaken;
-  els.persona.disabled = !isAwaken;
-  els.customPersonaField.hidden = !isAwaken || !isCustomPersona;
-  els.customPersona.disabled = !isAwaken || !isCustomPersona;
-}
-
-function modelsEndpointFromChatEndpoint(value: string): string {
-  const endpoint = normalizeApiEndpoint(value);
-  if (!endpoint) return "";
-  return endpoint.replace(/\/chat\/completions$/, "/models");
-}
-
-function modelIdsFromResponse(data: unknown): string[] {
-  const items = (data as { data?: unknown }).data;
-  if (!Array.isArray(items)) return [];
-  return items
-    .map((item) => (item as { id?: unknown }).id)
-    .filter((id): id is string => typeof id === "string" && id.trim().length > 0);
-}
-
-async function fetchModelList(): Promise<void> {
-  const endpoint = modelsEndpointFromChatEndpoint(els.apiEndpoint.value);
-  const key = els.apiKey.value.trim() || await getApiKey();
-  if (!endpoint || !key) {
-    setApiConfigStatus("请先填写大模型地址和 API Key。", true);
-    return;
-  }
-
-  const original = els.fetchModels.textContent || "自动获取";
-  els.fetchModels.disabled = true;
-  els.fetchModels.textContent = "获取中...";
-  try {
-    const resp = await fetch(endpoint, {
-      headers: {
-        "Authorization": `Bearer ${key}`,
-      },
-    });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-
-    const models = modelIdsFromResponse(await resp.json());
-    els.apiModelSelect.replaceChildren();
-    for (const id of models) {
-      const option = document.createElement("option");
-      option.value = id;
-      option.textContent = id;
-      els.apiModelSelect.append(option);
-    }
-
-    if (models.length === 0) {
-      els.apiModelSelect.hidden = true;
-      setApiConfigStatus("未获取到模型列表", true);
-      return;
-    }
-
-    if (!models.includes(els.apiModel.value.trim())) {
-      els.apiModel.value = models[0];
-      localStorage.setItem(LS_API_MODEL, models[0]);
-    }
-    els.apiModelSelect.hidden = false;
-    els.apiModelSelect.value = els.apiModel.value.trim();
-    setApiConfigStatus(`已获取 ${models.length} 个模型，可在模型名称中选择。`);
-  } catch (err) {
-    els.apiModelSelect.replaceChildren();
-    els.apiModelSelect.hidden = true;
-    setApiConfigStatus(`未获取到模型列表：${err instanceof Error ? err.message : String(err)}`, true);
-  } finally {
-    els.fetchModels.disabled = false;
-    els.fetchModels.textContent = original;
-  }
-}
-
-async function testApiConfig(): Promise<void> {
-  const endpoint = normalizeApiEndpoint(els.apiEndpoint.value);
-  const key = els.apiKey.value.trim() || await getApiKey();
-  const model = els.apiModel.value.trim() || "gpt-3.5-turbo";
-  if (!endpoint || !key || !model) {
-    setApiConfigStatus("请先填写大模型地址、API Key 和模型名称。", true);
-    return;
-  }
-
-  const original = els.testApi.textContent || "测试";
-  els.testApi.disabled = true;
-  els.testApi.textContent = "测试中...";
-  try {
-    const resp = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${key}`,
-      },
-      body: JSON.stringify({
-        model,
-        messages: [{ role: "user", content: "ping" }],
-        max_tokens: 1,
-      }),
-    });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-
-    els.apiEndpoint.value = endpoint;
-    els.apiModel.value = model;
-    localStorage.setItem(LS_API_ENDPOINT, endpoint);
-    localStorage.setItem(LS_API_MODEL, model);
-    await saveApiKey(key);
-    setApiConfigStatus("连接成功，配置已保存。");
-  } catch (err) {
-    setApiConfigStatus(`测试失败：${err instanceof Error ? err.message : String(err)}`, true);
-  } finally {
-    els.testApi.disabled = false;
-    els.testApi.textContent = original;
   }
 }
 
@@ -2861,7 +2687,6 @@ async function loadSettings(): Promise<void> {
   els.alwaysTopToggle.checked = localStorage.getItem("pet-always-on-top") !== "false";
   els.gravityModeToggle.checked = localStorage.getItem(LS_PET_GRAVITY_ENABLED) !== "false";
   els.keyboardCompanionToggle.checked = localStorage.getItem(LS_KEYBOARD_COMPANION_ENABLED) !== "false";
-  els.codexMonitorToggle.checked = localStorage.getItem(LS_CODEX_MONITOR_ENABLED) === "true";
   const isMultiple = allowMultiplePets();
   for (const radio of els.petInstanceModeRadios) {
     radio.checked = (radio.value === "party" && isMultiple) || (radio.value === "single" && !isMultiple);
@@ -2876,16 +2701,8 @@ async function loadSettings(): Promise<void> {
   }
   updateSizeControls(Math.round(getPetSizeScale() * 100));
   updateVolumeControls(getPetVolumePercent());
-  els.chatMode.value = localStorage.getItem(LS_CHAT_MODE) || "basic";
-  els.persona.value = localStorage.getItem(LS_PERSONA_MODE) || "tsundere";
   updateBubbleStyleControls(localStorage.getItem(LS_SPEECH_BUBBLE_STYLE) || "1");
   loadSalarySettings();
-  els.customPersona.value = localStorage.getItem(LS_CUSTOM_PERSONA) || "";
-  els.apiEndpoint.value = localStorage.getItem(LS_API_ENDPOINT) || "";
-  els.apiModel.value = localStorage.getItem(LS_API_MODEL) || "gpt-3.5-turbo";
-  els.apiKey.value = await getApiKey().catch(() => "");
-  updateApiConfigVisibility();
-  updatePersonaVisibility();
   void loadPetsPath();
   void loadCurrentVersion();
 }
@@ -3032,9 +2849,6 @@ els.gravityModeToggle.addEventListener("change", () => {
 els.keyboardCompanionToggle.addEventListener("change", () => {
   localStorage.setItem(LS_KEYBOARD_COMPANION_ENABLED, String(els.keyboardCompanionToggle.checked));
 });
-els.codexMonitorToggle.addEventListener("change", () => {
-  localStorage.setItem(LS_CODEX_MONITOR_ENABLED, String(els.codexMonitorToggle.checked));
-});
 [
   els.salaryEnabledToggle,
   els.salaryMonthlyInput,
@@ -3149,58 +2963,12 @@ window.addEventListener("storage", (event) => {
   if (event.key === LS_PET_VOLUME) updateVolumeControls(getPetVolumePercent());
   if (event.key === LS_PET_WINDOW_STATE_VERSION) void loadActivePets();
 });
-els.chatMode.addEventListener("change", () => {
-  localStorage.setItem(LS_CHAT_MODE, els.chatMode.value);
-  updateApiConfigVisibility();
-  updatePersonaVisibility();
-});
-els.persona.addEventListener("change", () => {
-  localStorage.setItem(LS_PERSONA_MODE, els.persona.value);
-  updatePersonaVisibility();
-});
-els.customPersona.addEventListener("input", () => localStorage.setItem(LS_CUSTOM_PERSONA, els.customPersona.value.trim()));
 els.speechBubbleStyleRadios.forEach((radio) => {
   radio.addEventListener("change", () => {
     if (radio.checked) {
       updateBubbleStyleControls(radio.value);
     }
   });
-});
-els.apiEndpoint.addEventListener("change", () => {
-  const endpoint = normalizeApiEndpoint(els.apiEndpoint.value);
-  els.apiEndpoint.value = endpoint;
-  if (endpoint) localStorage.setItem(LS_API_ENDPOINT, endpoint);
-  else localStorage.removeItem(LS_API_ENDPOINT);
-  setApiConfigStatus(endpoint ? "大模型地址已保存。" : "大模型地址已清空。");
-});
-els.apiModel.addEventListener("change", () => {
-  const model = els.apiModel.value.trim() || "gpt-3.5-turbo";
-  els.apiModel.value = model;
-  if (!els.apiModelSelect.hidden) els.apiModelSelect.value = model;
-  localStorage.setItem(LS_API_MODEL, model);
-  setApiConfigStatus("模型名称已保存。");
-});
-els.apiModelSelect.addEventListener("change", () => {
-  const model = els.apiModelSelect.value.trim();
-  if (!model) return;
-  els.apiModel.value = model;
-  localStorage.setItem(LS_API_MODEL, model);
-  setApiConfigStatus("模型名称已保存。");
-});
-els.apiKey.addEventListener("change", () => {
-  const key = els.apiKey.value.trim();
-  void saveApiKey(key)
-    .then(() => setApiConfigStatus(key ? "API Key 已保存到系统凭据。" : "API Key 已清空。"))
-    .catch((err) => setApiConfigStatus(`API Key 保存失败：${err}`, true));
-});
-els.fetchModels.addEventListener("click", () => void fetchModelList());
-els.testApi.addEventListener("click", () => void testApiConfig());
-els.toggleApiKeyVisibility.addEventListener("click", () => {
-  const shouldShow = els.apiKey.type === "password";
-  els.apiKey.type = shouldShow ? "text" : "password";
-  els.toggleApiKeyVisibility.classList.toggle("is-visible", shouldShow);
-  els.toggleApiKeyVisibility.setAttribute("aria-pressed", String(shouldShow));
-  els.toggleApiKeyVisibility.setAttribute("aria-label", shouldShow ? "隐藏密钥" : "显示密钥");
 });
 
 

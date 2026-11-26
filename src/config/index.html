@@ -313,15 +313,6 @@
               <span class="switch-control"><input id="keyboard-companion-toggle" type="checkbox" /><span
                   aria-hidden="true"></span></span>
             </label>
-            <!-- Codex monitor entry is temporarily hidden; keep the control wired for later restore. -->
-            <label class="setting-row setting-toggle-row" hidden>
-              <span>
-                <strong>连接 Codex</strong>
-                <small>显示 5 小时剩余额度，并提醒任务开始、完成、失败和需要审阅。</small>
-              </span>
-              <span class="switch-control"><input id="codex-monitor-toggle" type="checkbox" /><span
-                  aria-hidden="true"></span></span>
-            </label>
             <div class="setting-row">
               <span>
                 <strong>桌宠模式</strong>
@@ -556,79 +547,6 @@
                   <span>同步</span>
                 </label>
               </div>
-            </div>
-          </div>
-
-          <div class="setting-group">
-            <div class="setting-group-title"><svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M4 5h16v11H9l-5 4V5Z"></path>
-                <path d="M8 9h8M8 12h5"></path>
-              </svg>
-              <h3>对话模式</h3>
-            </div>
-            <div class="form-grid">
-              <label>
-                <span>模式</span>
-                <select id="chat-mode-select" name="chat-mode">
-                  <option value="basic">基础闲聊</option>
-                  <option value="awaken">全面觉醒</option>
-                </select>
-              </label>
-              <label id="persona-setting-field">
-                <span>性格</span>
-                <select id="persona-select" name="persona-mode">
-                  <option value="sunny">阳光开朗型</option>
-                  <option value="gentle">温柔体贴型</option>
-                  <option value="ice">高冷冰山型</option>
-                  <option value="tsundere">傲娇粘人型</option>
-                  <option value="toxic">犀利毒舌型</option>
-                  <option value="joker">腹黑沙雕型</option>
-                  <option value="custom">自定义</option>
-                </select>
-              </label>
-            </div>
-            <label id="custom-persona-field" class="full-field persona-editor" for="custom-persona-input">
-              <span>自定义性格设定</span>
-              <textarea id="custom-persona-input" name="custom-persona" rows="4" placeholder="例如：温柔、爱吐槽，但会认真提醒日程…"
-                autocomplete="off"></textarea>
-            </label>
-            <div id="api-config-fields" class="api-config-fields">
-              <label class="full-field">
-                <span>大模型地址</span>
-                <input id="api-endpoint-input" name="api-endpoint" type="url"
-                  placeholder="例如：https://api.example.com/v1/chat/completions" spellcheck="false" autocomplete="off" />
-              </label>
-              <label class="full-field">
-                <span>API Key</span>
-                <div class="inline-control api-key-control">
-                  <input id="api-key-input" name="api-key" type="password" placeholder="例如：sk-…" spellcheck="false"
-                    autocomplete="off" />
-                  <button id="toggle-api-key-visibility" class="inline-button icon-inline-button" type="button"
-                    aria-label="显示密钥" aria-pressed="false">
-                    <svg class="eye-icon eye-show" viewBox="0 0 24 24" aria-hidden="true">
-                      <path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"></path>
-                      <circle cx="12" cy="12" r="3"></circle>
-                    </svg>
-                    <svg class="eye-icon eye-hide" viewBox="0 0 24 24" aria-hidden="true">
-                      <path d="M3 3l18 18"></path>
-                      <path d="M10.7 5.2A9.9 9.9 0 0 1 12 5c6 0 9.5 7 9.5 7a17.5 17.5 0 0 1-3.2 4.1"></path>
-                      <path d="M6.6 6.9A17.8 17.8 0 0 0 2.5 12s3.5 7 9.5 7a9.3 9.3 0 0 0 4.1-.9"></path>
-                      <path d="M9.9 9.9A3 3 0 0 0 14.1 14.1"></path>
-                    </svg>
-                  </button>
-                  <button id="test-api-btn" class="inline-button" type="button">测试</button>
-                </div>
-              </label>
-              <label class="full-field">
-                <span>模型名称</span>
-                <div class="model-control">
-                  <input id="api-model-input" name="api-model" type="text" placeholder="例如：gpt-3.5-turbo"
-                    spellcheck="false" autocomplete="off" />
-                  <select id="api-model-select" aria-label="选择模型" hidden></select>
-                  <button id="fetch-models-btn" class="inline-button" type="button">自动获取</button>
-                </div>
-              </label>
-              <p id="api-config-status" class="api-config-status" aria-live="polite"></p>
             </div>
           </div>
 

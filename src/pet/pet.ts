@@ -4,7 +4,6 @@ import "./pet.css";
 import { getCurrentWindow, cursorPosition, currentMonitor, LogicalSize, PhysicalPosition } from "@tauri-apps/api/window";
 import { invoke } from "@tauri-apps/api/core";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 import { exit } from "@tauri-apps/plugin-process";
 
 // ── Codex Pet Standard Types ──
@@ -83,9 +82,7 @@ const BUILTIN_DORO_MANIFEST: PetManifest = {
 const LS_PET_VOLUME = "pet-volume";
 const LS_SPEECH_BUBBLE_STYLE = "pet_speech_bubble_style";
 const LS_PET_GRAVITY_ENABLED = "pet_gravity_enabled";
-const LS_CODEX_MONITOR_ENABLED = "pet_codex_monitor_enabled";
 const LS_KEYBOARD_COMPANION_ENABLED = "pet_keyboard_companion_enabled";
-const CODEX_STATUS_EVENT = "codex-status-event";
 const SPEECH_BUBBLE_STYLE_IDS = new Set(["1", "2", "3", "5", "6", "7", "8", "9"]);
 
 const sfx = {
@@ -777,14 +774,6 @@ const GOODBYE_SPEECH_POOL = [
   "拜拜，下一次打开我还在这里等你。",
 ];
 
-// ── API Settings & Chat Mode ──
-
-const LS_API_ENDPOINT = "pet_api_endpoint";
-const LS_API_KEY = "pet_api_key";
-const LS_API_MODEL = "pet_api_model";
-const LS_CHAT_MODE = "pet_chat_mode";
-const LS_PERSONA_MODE = "pet_persona_mode";
-const LS_CUSTOM_PERSONA = "pet_custom_persona_text";
 const LS_TODOS = "pet_todos";
 const LS_PRIMARY_PET_ID = "pet_primary_project_id";
 const DEFAULT_PRIMARY_PET_ID = "doro";
@@ -797,7 +786,6 @@ const LS_PET_WINDOW_STATE_VERSION = "pet_window_state_version";
 const LS_SALARY_SETTINGS = "pet_salary_settings";
 const LS_MANAGER_REQUESTED_SECTION = "pet_manager_requested_section";
 const DEFAULT_FOCUS_DISPLAY_TEXT = "专注中";
-let apiKeyMigrationWarned = false;
 
 interface SalarySettings {
   enabled: boolean;
@@ -928,37 +916,6 @@ function isTauriRuntime(): boolean {
   return "__TAURI_INTERNALS__" in window;
 }
 
-async function saveApiKey(key: string): Promise<void> {
-  if (!isTauriRuntime()) {
-    localStorage.setItem(LS_API_KEY, key);
-    return;
-  }
-  await invoke("set_api_key", { key });
-  localStorage.removeItem(LS_API_KEY);
-}
-
-async function getApiKey(): Promise<string | null> {
-  if (!isTauriRuntime()) return localStorage.getItem(LS_API_KEY);
-
-  const legacyKey = localStorage.getItem(LS_API_KEY);
-  if (legacyKey) {
-    try {
-      await invoke("set_api_key", { key: legacyKey });
-      localStorage.removeItem(LS_API_KEY);
-      return legacyKey;
-    } catch (err) {
-      console.warn("API key migration failed:", err);
-      if (!apiKeyMigrationWarned) {
-        apiKeyMigrationWarned = true;
-        showSpeech("API Key 安全迁移失败，请重新保存 API 设置", 5000);
-      }
-      return null;
-    }
-  }
-
-  return await invoke<string | null>("get_api_key");
-}
-
 function getSavedSummonedPetIds(): string[] {
   try {
     const parsed = JSON.parse(localStorage.getItem(LS_SUMMONED_PET_IDS) || "[]");
@@ -1005,8 +962,6 @@ function formatDelay(minutes: number): string {
   return m > 0 ? `${h}小时${m}分钟` : `${h}小时`;
 }
 
-let lastSmartSpeechTimestamp = 0;
-const SMART_COOLDOWN = 5 * 60 * 1000;
 
 function getPetSizeScale(): number {
   const saved = Number(localStorage.getItem(LS_PET_SIZE_SCALE) || "0.6");
@@ -2571,100 +2526,6 @@ async function restoreSavedSummonedPets(): Promise<void> {
   }
 }
 
-function setupApiSettingsPanel(): void {
-  const panel = document.getElementById("api-settings-panel");
-  const saveBtn = document.getElementById("api-settings-save") as HTMLButtonElement | null;
-  const cancelBtn = document.getElementById("api-settings-cancel");
-  if (!panel || !saveBtn || !cancelBtn) return;
-
-  saveBtn.addEventListener("click", async () => {
-    const epInput = document.getElementById("api-endpoint") as HTMLInputElement | null;
-    const keyInput = document.getElementById("api-key") as HTMLInputElement | null;
-    const modelInput = document.getElementById("api-model") as HTMLInputElement | null;
-    if (!epInput || !keyInput) return;
-
-    let endpoint = epInput.value.trim().replace(/\/+$/, "");
-    if (!endpoint.endsWith("/chat/completions")) {
-      endpoint += "/v1/chat/completions";
-    }
-    epInput.value = endpoint;
-
-    const key = keyInput.value.trim();
-    const userModel = modelInput?.value.trim() || "gpt-3.5-turbo";
-    if (!endpoint || !key) return;
-
-    saveBtn.disabled = true;
-    saveBtn.textContent = "测试中...";
-    saveBtn.classList.remove("success", "error");
-
-    try {
-      const resp = await fetch(endpoint, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${key}`,
-        },
-        body: JSON.stringify({
-          model: userModel,
-          messages: [{ role: "user", content: "hi" }],
-          max_tokens: 1,
-        }),
-      });
-
-      if (resp.ok) {
-        saveBtn.classList.add("success");
-        await saveApiKey(key);
-        saveBtn.textContent = "连接成功";
-        localStorage.setItem(LS_API_ENDPOINT, endpoint);
-        localStorage.setItem(LS_API_MODEL, userModel);
-        setTimeout(() => {
-          panel.style.display = "none";
-          saveBtn.classList.remove("success");
-          saveBtn.textContent = "保存";
-          saveBtn.disabled = false;
-        }, 1000);
-      } else {
-        saveBtn.classList.add("error");
-        saveBtn.textContent = "配置有误";
-        setTimeout(() => {
-          saveBtn.classList.remove("error");
-          saveBtn.textContent = "保存";
-          saveBtn.disabled = false;
-        }, 1500);
-      }
-    } catch {
-      saveBtn.classList.add("error");
-      saveBtn.textContent = "配置有误";
-      setTimeout(() => {
-        saveBtn.classList.remove("error");
-        saveBtn.textContent = "保存";
-        saveBtn.disabled = false;
-      }, 1500);
-    }
-  });
-
-  cancelBtn.addEventListener("click", () => {
-    panel.style.display = "none";
-  });
-}
-
-function setupCustomPersonaPanel(): void {
-  const panel = document.getElementById("custom-persona-panel");
-  const saveBtn = document.getElementById("persona-settings-save");
-  const cancelBtn = document.getElementById("persona-settings-cancel");
-  if (!panel || !saveBtn || !cancelBtn) return;
-
-  saveBtn.addEventListener("click", () => {
-    const textarea = document.getElementById("custom-persona-text") as HTMLTextAreaElement | null;
-    if (textarea) localStorage.setItem(LS_CUSTOM_PERSONA, textarea.value.trim());
-    panel.style.display = "none";
-  });
-
-  cancelBtn.addEventListener("click", () => {
-    panel.style.display = "none";
-  });
-}
-
 // ── Todo And Reminder Panels ──
 
 let taskPanelJustOpened = false;
@@ -3136,89 +2997,6 @@ function setupTodoPanel(): void {
   writeTodoItems(kept);
 }
 
-async function triggerSmartSpeech(): Promise<void> {
-  const mode = localStorage.getItem(LS_CHAT_MODE) || "basic";
-  const nowTs = Date.now();
-
-  if (mode === "basic" || nowTs - lastSmartSpeechTimestamp <= SMART_COOLDOWN) {
-    fetchHitokoto();
-    return;
-  }
-
-  let endpoint = localStorage.getItem(LS_API_ENDPOINT);
-  const apiKey = await getApiKey();
-
-  if (!endpoint || !apiKey) {
-    showSpeech("请先配置 API 节点", 3000);
-    return;
-  }
-
-  // 地址自动修正：去除空格，补全 /chat/completions
-  endpoint = endpoint.trim().replace(/\/+$/, "");
-  if (!endpoint.endsWith("/chat/completions")) {
-    endpoint += "/v1/chat/completions";
-  }
-
-  const now = new Date();
-  const timeString = now.toLocaleString('zh-CN', {
-    weekday: 'long',
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-
-  const personaMode = localStorage.getItem(LS_PERSONA_MODE) || "tsundere";
-  const PERSONA_MAP: Record<string, string> = {
-    sunny: "你是一个阳光开朗、元气满满的桌宠。永远积极向上，喜欢分享趣事，语气活泼可爱。",
-    gentle: "你是一个安静内敛、温柔体贴的桌宠。话不多但句句暖心，会耐心倾听，共情力强。",
-    ice: "你是一个高冷冰山的桌宠。话少精辟，惜字如金但一针见血，外冷内热。",
-    tsundere: "你是一个傲娇粘人的桌宠。口是心非，占有欲强，嘴上嫌弃其实很关心主人。",
-    toxic: '你是一个犀利毒舌的桌宠。开头必须用"哼"字。吐槽精准不留情面，很有梗。',
-    joker: "你是一个腹黑沙雕的桌宠。喜欢黑色幽默和阴阳怪气，戏精附体，非常搞笑。",
-  };
-  const basePersona = personaMode === "custom"
-    ? (localStorage.getItem(LS_CUSTOM_PERSONA) || PERSONA_MAP["tsundere"])
-    : (PERSONA_MAP[personaMode] || PERSONA_MAP["tsundere"]);
-  const model = localStorage.getItem(LS_API_MODEL) || "gpt-3.5-turbo";
-
-  const systemPrompt = `设定：${basePersona}\n当前系统时间：${timeString}。\n要求：请结合当前真实时间与你的设定，用不超过20个字回复或吐槽。严禁包含任何表情符号、颜文字或多余的解释。`;
-
-  try {
-    const resp = await fetch(endpoint, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model,
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: "现在请跟我打招呼或者吐槽我。" },
-        ],
-        max_tokens: 80,
-        temperature: 0.9,
-      }),
-    });
-
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    const data = await resp.json();
-    const text = data.choices?.[0]?.message?.content?.trim();
-    if (text) {
-      showSpeech(text, 3000);
-      lastSmartSpeechTimestamp = nowTs;
-    } else {
-      throw new Error("Empty response");
-    }
-  } catch (err) {
-    console.error("LLM request failed:", err);
-    lastSmartSpeechTimestamp = nowTs;
-    showSpeech("大模型调用失败，先聊聊天吧", 4000);
-  }
-}
-
 function fetchHitokoto(): void {
   fetch("https://v1.hitokoto.cn")
     .then((r) => r.json())
@@ -3500,8 +3278,6 @@ function isBlockingPetPanelOpen(): boolean {
     "size-panel",
     "focus-panel",
     "merit-panel",
-    "api-settings-panel",
-    "custom-persona-panel",
     "todo-panel",
     "reminder-panel",
   ];
@@ -3521,8 +3297,6 @@ function isPointOverInteractivePetArea(x: number, y: number): boolean {
     "size-panel",
     "focus-panel",
     "merit-panel",
-    "api-settings-panel",
-    "custom-persona-panel",
     "todo-panel",
     "reminder-panel",
   ].some((id) => {
@@ -4642,7 +4416,7 @@ async function setupDrag(engine: PetEngine): Promise<void> {
         showSpeech("嘘，专心工作...", 2000);
       } else {
         spawnParticles(e.clientX, e.clientY);
-        triggerSmartSpeech();
+        fetchHitokoto();
       }
     }
 
@@ -5249,201 +5023,6 @@ function showSpeech(text: string, durationMs: number, withSound = false): void {
 
 // ── Volume Panel ──
 
-type CodexStatusEventType =
-  | "codex_connected"
-  | "codex_disconnected"
-  | "codex_error"
-  | "quota_updated"
-  | "task_started"
-  | "task_completed"
-  | "task_failed"
-  | "needs_review";
-
-interface CodexStatusEvent {
-  type: CodexStatusEventType;
-  payload?: any;
-}
-
-interface CodexRateLimitWindow {
-  usedPercent?: number;
-  windowDurationMins?: number | null;
-  resetsAt?: number | null;
-}
-
-interface CodexRateLimitSnapshot {
-  limitName?: string | null;
-  primary?: CodexRateLimitWindow | null;
-  secondary?: CodexRateLimitWindow | null;
-}
-
-let lastCodexLowQuotaWarningAt = 0;
-let lastCodexReviewNoticeAt = 0;
-
-function isCodexMonitorEnabled(): boolean {
-  return localStorage.getItem(LS_CODEX_MONITOR_ENABLED) === "true";
-}
-
-function codexBadgeElements(): { badge: HTMLElement; text: HTMLElement } | null {
-  const badge = document.getElementById("codex-status-badge") as HTMLElement | null;
-  const text = document.getElementById("codex-status-text") as HTMLElement | null;
-  return badge && text ? { badge, text } : null;
-}
-
-function setCodexBadge(text: string, state: "ok" | "offline" | "warning" | "danger" = "ok"): void {
-  const els = codexBadgeElements();
-  if (!els) return;
-  els.badge.hidden = false;
-  els.text.textContent = text;
-  els.badge.classList.toggle("offline", state === "offline");
-  els.badge.classList.toggle("warning", state === "warning");
-  els.badge.classList.toggle("danger", state === "danger");
-}
-
-function hideCodexBadge(): void {
-  const els = codexBadgeElements();
-  if (!els) return;
-  els.badge.hidden = true;
-}
-
-function formatCodexResetTime(resetsAt: number | null | undefined): string {
-  if (!resetsAt) return "";
-  const ms = resetsAt * 1000 - Date.now();
-  if (!Number.isFinite(ms) || ms <= 0) return "即将刷新";
-  const minutes = Math.ceil(ms / 60000);
-  if (minutes < 60) return `${minutes}m`;
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  return rest > 0 ? `${hours}h${rest}m` : `${hours}h`;
-}
-
-function selectCodexRateLimitWindow(snapshot: CodexRateLimitSnapshot): CodexRateLimitWindow | null {
-  const windows = [snapshot.primary, snapshot.secondary].filter(Boolean) as CodexRateLimitWindow[];
-  return windows.find((windowInfo) => windowInfo.windowDurationMins === 300)
-    ?? snapshot.primary
-    ?? snapshot.secondary
-    ?? null;
-}
-
-function updateCodexQuotaBadge(rateLimits: CodexRateLimitSnapshot | null | undefined): void {
-  if (!rateLimits) {
-    setCodexBadge("Codex --", "offline");
-    return;
-  }
-  const windowInfo = selectCodexRateLimitWindow(rateLimits);
-  if (!windowInfo || typeof windowInfo.usedPercent !== "number") {
-    setCodexBadge("Codex 已连", "ok");
-    return;
-  }
-
-  const remaining = Math.max(0, Math.min(100, Math.round(100 - windowInfo.usedPercent)));
-  const label = windowInfo.windowDurationMins === 300 ? "5h" : `${windowInfo.windowDurationMins || "?"}m`;
-  const resetText = formatCodexResetTime(windowInfo.resetsAt);
-  const badgeState = remaining <= 10 ? "danger" : remaining <= 25 ? "warning" : "ok";
-  setCodexBadge(`${label} ${remaining}%${resetText ? ` ${resetText}` : ""}`, badgeState);
-
-  const now = Date.now();
-  if (remaining <= 10 && now - lastCodexLowQuotaWarningAt > 10 * 60 * 1000) {
-    lastCodexLowQuotaWarningAt = now;
-    showSpeech(`Codex 5小时额度只剩 ${remaining}% 了`, 4200, true);
-  }
-}
-
-function codexErrorMessage(payload: any): string {
-  return payload?.turn?.error?.message
-    || payload?.message
-    || payload?.error?.message
-    || "Codex 任务失败";
-}
-
-function applyTemporaryCodexState(engine: PetEngine, state: string, durationMs: number): void {
-  if (!engine.hasState(state)) return;
-  engine.applyState(state);
-  window.setTimeout(() => {
-    if (engine.currentState === state && !isExiting && !isFocusMode && !isMeritMode && !isMusicRhythmMode) {
-      engine.applyState("idle");
-    }
-  }, durationMs);
-}
-
-function handleCodexStatusEvent(event: CodexStatusEvent, engine: PetEngine): void {
-  if (!isCodexMonitorEnabled()) {
-    hideCodexBadge();
-    return;
-  }
-
-  switch (event.type) {
-    case "codex_connected":
-      setCodexBadge("Codex 已连", "ok");
-      break;
-    case "codex_disconnected":
-      setCodexBadge("Codex 离线", "offline");
-      break;
-    case "codex_error":
-      setCodexBadge("Codex 异常", "warning");
-      break;
-    case "quota_updated":
-      updateCodexQuotaBadge(event.payload?.rateLimits);
-      break;
-    case "task_started":
-      setCodexBadge("Codex 工作中", "ok");
-      if (engine.hasState("waiting")) engine.applyState("waiting");
-      showSpeech("Codex 开始工作了", 2200, false);
-      break;
-    case "task_completed":
-      setCodexBadge("Codex 完成", "ok");
-      applyTemporaryCodexState(engine, engine.hasState("waving") ? "waving" : "idle", 2600);
-      showSpeech("Codex 任务完成", 2600, true);
-      break;
-    case "task_failed":
-      setCodexBadge("Codex 失败", "danger");
-      applyTemporaryCodexState(engine, "failed", 4200);
-      showSpeech(codexErrorMessage(event.payload), 5200, true);
-      break;
-    case "needs_review": {
-      const now = Date.now();
-      setCodexBadge("需要审阅", "warning");
-      applyTemporaryCodexState(engine, "review", 6000);
-      if (now - lastCodexReviewNoticeAt > 8000) {
-        lastCodexReviewNoticeAt = now;
-        showSpeech("Codex 需要你审阅或输入", 6000, true);
-      }
-      break;
-    }
-  }
-}
-
-async function syncCodexMonitor(): Promise<void> {
-  if (!isCodexMonitorEnabled()) {
-    hideCodexBadge();
-    await invoke("stop_codex_monitor").catch(() => {});
-    hideCodexBadge();
-    return;
-  }
-
-  setCodexBadge("Codex 连接中", "offline");
-  try {
-    await invoke("start_codex_monitor");
-  } catch (err) {
-    console.warn("Failed to start Codex monitor:", err);
-    setCodexBadge("Codex 离线", "offline");
-    showSpeech("Codex 连接失败，请确认已安装并登录 Codex", 4200, false);
-  }
-}
-
-function setupCodexMonitor(engine: PetEngine): void {
-  void listen<CodexStatusEvent>(CODEX_STATUS_EVENT, (event) => {
-    handleCodexStatusEvent(event.payload, engine);
-  }).catch((err) => console.warn("Codex monitor listener failed:", err));
-
-  window.addEventListener("storage", (event) => {
-    if (event.key === LS_CODEX_MONITOR_ENABLED) {
-      void syncCodexMonitor();
-    }
-  });
-
-  void syncCodexMonitor();
-}
-
 function setupVolumePanel(): void {
   const panel = document.getElementById("volume-panel");
   const slider = document.getElementById("volume-slider") as HTMLInputElement | null;
@@ -5504,9 +5083,6 @@ async function main(): Promise<void> {
   if (localStorage.getItem("pet-always-on-top") === null) {
     localStorage.setItem("pet-always-on-top", "true");
   }
-  if (localStorage.getItem(LS_CHAT_MODE) === null) {
-    localStorage.setItem(LS_CHAT_MODE, "basic");
-  }
   if (localStorage.getItem(LS_PET_GRAVITY_ENABLED) === null) {
     localStorage.setItem(LS_PET_GRAVITY_ENABLED, "true");
   }
@@ -5564,15 +5140,12 @@ async function main(): Promise<void> {
   setupWakeUp(engine);
   setupIdleRoaming(engine);
   setupManagerSettingsSync();
-  setupCodexMonitor(engine);
   setupKeyboardCompanion(engine);
   setupSalaryTicker();
   setupVolumePanel();
   setupSizePanel();
   setupFocusPanel(engine);
   setupMeritPanel(engine);
-  setupApiSettingsPanel();
-  setupCustomPersonaPanel();
   setupFileDrop();
   setupTodoPanel();
   void restoreSavedSummonedPets();

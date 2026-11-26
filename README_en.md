@@ -8,32 +8,9 @@ Inspired by Codex Pet, standalone with even more companion-level desktop capabil
 
 ## Core Features
 
-### Smart Intent Todo
+### Everyday Reminders
 
-With an LLM API connected, natural language input is automatically classified as a countdown reminder or a permanent memo:
-
-```
-"remind me to drink water in 30 min"  -->  countdown timer, looping alarm + visual pulse
-"learn deep learning"                  -->  permanent memo, persisted to localStorage
-"call me for a meeting in 1 hour"     -->  countdown timer
-```
-
-Without an API configured, it falls back to a simple notepad mode with one-click copy.
-
-### AI Persona Chat
-
-Connects to any OpenAI-compatible API with six built-in personality presets and a custom persona panel:
-
-| Preset | Style |
-|--------|-------|
-| Tsundere Cat | Aloof exterior, secretly caring |
-| Genki Girl | Bubbly energy, exclamation mark overflow |
-| Toxic Friend | Sarcastic roasts, zero malice |
-| Gentle Senior | Warm, patient, soft-spoken |
-| Chuunibyou | Dramatic monologues, delusional flair |
-| Zen Shiba | Stoic philosophy, minimal words |
-
-First click triggers a full LLM response, then falls back to lightweight quotes. 10-minute cooldown before the next LLM trigger -- balancing experience and cost.
+Create local todos and one-shot or recurring reminders from the pet's menu. No account or AI service is required.
 
 ### Focus Mode
 
@@ -77,18 +54,6 @@ Right-click the pet to open a feature menu with everything at a glance.
 **Install**
 
 Download the latest installer (`.msi`, `setup.exe`, or macOS build artifact) from the [Releases](https://github.com/dev-zyl/LingoPet/releases) page. Launch after installation.
-
-**Configure API (Optional)**
-
-Right-click the pet > Chat Mode > Connect API, and fill in:
-
-| Field | Description |
-|-------|-------------|
-| Endpoint | API service URL (any OpenAI-compatible endpoint) |
-| Key | Your API key |
-| Model | Model name |
-
-Click "Save" to test connectivity. Green means success. Free API setup tutorial: [getAPI.md](docs/getAPI.md).
 
 ## Basic Controls
 

@@ -188,3 +188,7 @@
 - Affected area: Static docs homepages.
 - Completed behavior: Replace the default homepage with a youthful club design; add independent arcade and daydream variants with a shared style switcher, accessible download dialog, character selection, responsive layouts, and existing pet artwork.
 - Verification: Browser visual checks at 1440px and 390px; no horizontal overflow at 360px across all three pages; character switching and download dialog/Escape focus restoration; local resource and anchor validation; node --check docs/assets/home/home.js; git diff --check. External sites and installer execution were not tested.
+- Date: 2026-11-26
+- Affected area: Pet speech and Codex integration.
+- Completed behavior: Removed AI-generated dialogue, persona/API configuration, API-key keyring commands, and Codex status/process monitoring. Pet clicks continue to show lightweight Hitokoto quotes; keyboard companionship and other local pet features remain.
+- Verification: `npm run build`; `cargo check`.

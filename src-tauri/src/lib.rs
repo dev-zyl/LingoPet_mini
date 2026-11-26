@@ -1,11 +1,7 @@
 mod pet_import;
 
 use serde::Serialize;
-use serde_json::json;
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, Command, Stdio};
-use std::sync::{Mutex, OnceLock};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{
@@ -31,50 +27,12 @@ use windows::{
     },
 };
 
-const API_KEY_SERVICE: &str = "LingoPet";
-const API_KEY_ACCOUNT: &str = "pet_api_key";
 const DEEP_LINK_INSTALL_EVENT: &str = "lingopet-install-result";
 const PET_WINDOW_STATE_CHANGED_EVENT: &str = "pet-window-state-changed";
-const CODEX_STATUS_EVENT: &str = "codex-status-event";
-static CODEX_APP_SERVER_PROCESS: OnceLock<Mutex<Option<Child>>> = OnceLock::new();
 #[cfg(windows)]
 const RPC_E_CHANGED_MODE: HRESULT = HRESULT(0x80010106u32 as i32);
 #[cfg(windows)]
 const SYSTEM_AUDIO_PEAK_THRESHOLD: f32 = 0.0015;
-
-fn api_key_entry() -> Result<keyring::Entry, String> {
-    keyring::Entry::new(API_KEY_SERVICE, API_KEY_ACCOUNT)
-        .map_err(|e| format!("Failed to open credential storage: {e}"))
-}
-
-#[tauri::command]
-fn set_api_key(key: String) -> Result<(), String> {
-    api_key_entry()?
-        .set_password(&key)
-        .map_err(|e| format!("Failed to save API key: {e}"))
-}
-
-#[tauri::command]
-fn get_api_key() -> Result<Option<String>, String> {
-    match api_key_entry()?.get_password() {
-        Ok(key) => Ok(Some(key)),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(error) => Err(format!("Failed to read API key: {error}")),
-    }
-}
-
-#[tauri::command]
-fn has_api_key() -> Result<bool, String> {
-    get_api_key().map(|key| key.is_some())
-}
-
-#[tauri::command]
-fn delete_api_key() -> Result<(), String> {
-    match api_key_entry()?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(error) => Err(format!("Failed to delete API key: {error}")),
-    }
-}
 
 #[tauri::command]
 fn move_to_trash(paths: Vec<String>) -> Result<(), String> {
@@ -118,316 +76,6 @@ fn write_custom_tags(app: tauri::AppHandle, tags_json: String) -> Result<(), Str
     }
     let path = custom_tags_path(&app)?;
     fs::write(path, tags_json).map_err(|e| format!("Failed to write custom tags: {e}"))
-}
-
-fn codex_monitor_process() -> &'static Mutex<Option<Child>> {
-    CODEX_APP_SERVER_PROCESS.get_or_init(|| Mutex::new(None))
-}
-
-fn emit_codex_status(app: &tauri::AppHandle, event_type: &str, payload: serde_json::Value) {
-    if let Err(error) = app.emit(
-        CODEX_STATUS_EVENT,
-        json!({
-            "type": event_type,
-            "payload": payload,
-        }),
-    ) {
-        log::warn!("Failed to emit Codex status event: {error}");
-    }
-}
-
-fn emit_codex_raw_event(app: &tauri::AppHandle, method: &str, payload: serde_json::Value) {
-    match method {
-        "account/rateLimits/updated" => {
-            let rate_limits = payload
-                .get("rateLimits")
-                .cloned()
-                .unwrap_or(serde_json::Value::Null);
-            emit_codex_status(app, "quota_updated", json!({ "rateLimits": rate_limits }));
-        }
-        "turn/started" => emit_codex_status(app, "task_started", payload),
-        "turn/completed" => {
-            let status = payload
-                .get("turn")
-                .and_then(|turn| turn.get("status"))
-                .and_then(|value| value.as_str())
-                .unwrap_or("");
-            if status == "failed" {
-                emit_codex_status(app, "task_failed", payload);
-            } else {
-                emit_codex_status(app, "task_completed", payload);
-            }
-        }
-        "thread/status/changed" => {
-            let active_flags = payload
-                .get("status")
-                .and_then(|status| status.get("activeFlags"))
-                .and_then(|flags| flags.as_array());
-            let needs_review = active_flags
-                .map(|flags| {
-                    flags.iter().any(|flag| {
-                        matches!(
-                            flag.as_str(),
-                            Some("waitingOnApproval") | Some("waitingOnUserInput")
-                        )
-                    })
-                })
-                .unwrap_or(false);
-            if needs_review {
-                emit_codex_status(app, "needs_review", payload);
-            }
-        }
-        "error" => emit_codex_status(app, "codex_error", payload),
-        _ => {}
-    }
-}
-
-fn emit_codex_response(app: &tauri::AppHandle, id: i64, result: serde_json::Value) {
-    if id == 2 {
-        if let Some(rate_limits) = result.get("rateLimits") {
-            emit_codex_status(app, "quota_updated", json!({ "rateLimits": rate_limits }));
-        }
-    }
-}
-
-fn emit_codex_request(app: &tauri::AppHandle, method: &str, payload: serde_json::Value) {
-    match method {
-        "item/commandExecution/requestApproval"
-        | "item/fileChange/requestApproval"
-        | "item/tool/requestUserInput"
-        | "item/permissions/requestApproval"
-        | "execCommandApproval"
-        | "applyPatchApproval" => emit_codex_status(app, "needs_review", payload),
-        "account/chatgptAuthTokens/refresh" => {
-            emit_codex_status(
-                app,
-                "codex_disconnected",
-                json!({
-                    "message": "Codex 需要重新登录或刷新 ChatGPT 凭据"
-                }),
-            );
-        }
-        _ => {}
-    }
-}
-
-fn spawn_codex_stdout_reader(app: tauri::AppHandle, stdout: impl std::io::Read + Send + 'static) {
-    thread::spawn(move || {
-        let reader = BufReader::new(stdout);
-        for line in reader.lines() {
-            let line = match line {
-                Ok(line) => line,
-                Err(error) => {
-                    emit_codex_status(
-                        &app,
-                        "codex_disconnected",
-                        json!({
-                            "message": format!("Codex app-server 读取失败：{error}")
-                        }),
-                    );
-                    return;
-                }
-            };
-            if line.trim().is_empty() {
-                continue;
-            }
-            let value: serde_json::Value = match serde_json::from_str(&line) {
-                Ok(value) => value,
-                Err(error) => {
-                    log::warn!("Ignoring invalid Codex app-server JSON: {error}");
-                    continue;
-                }
-            };
-
-            if let Some(method) = value.get("method").and_then(|method| method.as_str()) {
-                let payload = value
-                    .get("params")
-                    .cloned()
-                    .unwrap_or(serde_json::Value::Null);
-                if value.get("id").is_some() {
-                    emit_codex_request(&app, method, payload);
-                } else {
-                    emit_codex_raw_event(&app, method, payload);
-                }
-                continue;
-            }
-
-            if let Some(id) = value.get("id").and_then(|id| id.as_i64()) {
-                if let Some(result) = value.get("result") {
-                    emit_codex_response(&app, id, result.clone());
-                } else if let Some(error) = value.get("error") {
-                    emit_codex_status(&app, "codex_error", json!({ "message": error }));
-                }
-            }
-        }
-
-        emit_codex_status(
-            &app,
-            "codex_disconnected",
-            json!({
-                "message": "Codex app-server 已断开"
-            }),
-        );
-    });
-}
-
-fn spawn_codex_stderr_reader(app: tauri::AppHandle, stderr: impl std::io::Read + Send + 'static) {
-    thread::spawn(move || {
-        let reader = BufReader::new(stderr);
-        for line in reader.lines().map_while(Result::ok) {
-            if !line.trim().is_empty() {
-                log::warn!("Codex app-server: {line}");
-            }
-        }
-        emit_codex_status(
-            &app,
-            "codex_disconnected",
-            json!({
-                "message": "Codex app-server 日志流已结束"
-            }),
-        );
-    });
-}
-
-#[tauri::command]
-fn start_codex_monitor(app: tauri::AppHandle) -> Result<(), String> {
-    {
-        let mut current = codex_monitor_process()
-            .lock()
-            .map_err(|_| "Failed to lock Codex monitor state".to_string())?;
-        if let Some(child) = current.as_mut() {
-            match child.try_wait() {
-                Ok(None) => {
-                    emit_codex_status(
-                        &app,
-                        "codex_connected",
-                        json!({ "message": "Codex monitor already running" }),
-                    );
-                    return Ok(());
-                }
-                Ok(Some(_)) | Err(_) => {
-                    *current = None;
-                }
-            }
-        }
-    }
-
-    #[cfg(not(windows))]
-    let mut child = {
-        let _ = Command::new("codex")
-            .args(["app-server", "daemon", "start"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-        Command::new("codex")
-            .args(["app-server", "proxy"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("Failed to start Codex app-server proxy: {e}"))?
-    };
-
-    #[cfg(windows)]
-    let mut child = Command::new("codex.cmd")
-        .args(["app-server", "--listen", "stdio://"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("Failed to start Codex app-server: {e}"))?;
-
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| "Failed to open Codex app-server stdout".to_string())?;
-    let stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| "Failed to open Codex app-server stderr".to_string())?;
-
-    {
-        let stdin = child
-            .stdin
-            .as_mut()
-            .ok_or_else(|| "Failed to open Codex app-server stdin".to_string())?;
-        writeln!(
-            stdin,
-            "{}",
-            json!({
-                "method": "initialize",
-                "id": 1,
-                "params": {
-                    "clientInfo": {
-                        "name": "lingopet",
-                        "title": "LingoPet",
-                        "version": env!("CARGO_PKG_VERSION")
-                    },
-                    "capabilities": {
-                        "experimentalApi": true
-                    }
-                }
-            })
-        )
-        .map_err(|e| format!("Failed to initialize Codex app-server: {e}"))?;
-        writeln!(stdin, "{}", json!({ "method": "initialized" }))
-            .map_err(|e| format!("Failed to acknowledge Codex app-server initialization: {e}"))?;
-        writeln!(
-            stdin,
-            "{}",
-            json!({
-                "method": "account/rateLimits/read",
-                "id": 2
-            })
-        )
-        .map_err(|e| format!("Failed to request Codex rate limits: {e}"))?;
-        stdin
-            .flush()
-            .map_err(|e| format!("Failed to flush Codex app-server stdin: {e}"))?;
-    }
-
-    spawn_codex_stdout_reader(app.clone(), stdout);
-    spawn_codex_stderr_reader(app.clone(), stderr);
-
-    *codex_monitor_process()
-        .lock()
-        .map_err(|_| "Failed to lock Codex monitor state".to_string())? = Some(child);
-    emit_codex_status(
-        &app,
-        "codex_connected",
-        json!({ "message": "Codex monitor connected" }),
-    );
-    Ok(())
-}
-
-#[tauri::command]
-fn stop_codex_monitor() -> Result<(), String> {
-    let mut current = codex_monitor_process()
-        .lock()
-        .map_err(|_| "Failed to lock Codex monitor state".to_string())?;
-    if let Some(child) = current.as_mut() {
-        let _ = child.kill();
-        let _ = child.wait();
-    }
-    *current = None;
-    Ok(())
-}
-
-#[tauri::command]
-fn is_codex_monitor_running() -> Result<bool, String> {
-    let mut current = codex_monitor_process()
-        .lock()
-        .map_err(|_| "Failed to lock Codex monitor state".to_string())?;
-    if let Some(child) = current.as_mut() {
-        match child.try_wait() {
-            Ok(None) => return Ok(true),
-            Ok(Some(_)) | Err(_) => {
-                *current = None;
-            }
-        }
-    }
-    Ok(false)
 }
 
 #[derive(Debug, Clone)]
@@ -1165,10 +813,6 @@ pub fn run() {
             pet_import::save_project_pet_generation_references,
             pet_import::open_pet_folder,
             pet_import::get_project_pet_dir,
-            set_api_key,
-            get_api_key,
-            has_api_key,
-            delete_api_key,
             move_to_trash,
             write_export_file,
             read_custom_tags,
@@ -1185,9 +829,6 @@ pub fn run() {
             show_primary_pet_window,
             reload_primary_pet_window,
             hide_primary_pet_window,
-            start_codex_monitor,
-            stop_codex_monitor,
-            is_codex_monitor_running,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
