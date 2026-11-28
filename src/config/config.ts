@@ -142,11 +142,13 @@ const LS_SUMMONED_PET_IDS = "pet_summoned_pet_ids";
 const LS_FAVORITE_PET_IDS = "pet_favorite_pet_ids";
 const LS_CUSTOM_TAGS = "pet_custom_tags";
 const LS_PET_COVER_ACTIONS = "pet_cover_actions";
+const LS_PET_DEFAULT_ACTIONS = "pet_default_actions";
 const LS_PET_WINDOW_STATE_VERSION = "pet_window_state_version";
 const LS_PET_VOLUME = "pet-volume";
 const LS_SPEECH_BUBBLE_STYLE = "pet_speech_bubble_style";
 const LS_PET_GRAVITY_ENABLED = "pet_gravity_enabled";
 const LS_KEYBOARD_COMPANION_ENABLED = "pet_keyboard_companion_enabled";
+const LS_QUIET_HOURS = "pet_quiet_hours";
 const LS_SALARY_SETTINGS = "pet_salary_settings";
 const LS_MANAGER_REQUESTED_SECTION = "pet_manager_requested_section";
 const MANAGER_NAVIGATE_EVENT = "manager-navigate";
@@ -295,6 +297,9 @@ const els = {
   alwaysTopToggle: document.getElementById("always-top-toggle") as HTMLInputElement,
   gravityModeToggle: document.getElementById("gravity-mode-toggle") as HTMLInputElement,
   keyboardCompanionToggle: document.getElementById("keyboard-companion-toggle") as HTMLInputElement,
+  quietHoursToggle: document.getElementById("quiet-hours-toggle") as HTMLInputElement,
+  quietHoursStart: document.getElementById("quiet-hours-start") as HTMLInputElement,
+  quietHoursEnd: document.getElementById("quiet-hours-end") as HTMLInputElement,
   salaryEnabledToggle: document.getElementById("salary-enabled-toggle") as HTMLInputElement,
   salaryMonthlyInput: document.getElementById("salary-monthly-input") as HTMLInputElement,
   salaryWorkDaysInput: document.getElementById("salary-workdays-input") as HTMLInputElement,
@@ -913,6 +918,24 @@ function setPetCoverActionKey(petId: string, actionKey: string): void {
   localStorage.setItem(LS_PET_COVER_ACTIONS, JSON.stringify(next));
 }
 
+function getPetDefaultActions(): Record<string, string> {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(LS_PET_DEFAULT_ACTIONS) || "{}");
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function petDefaultActionKey(petId: string): string {
+  return getPetDefaultActions()[petId] || "idle";
+}
+
+function setPetDefaultActionKey(petId: string, actionKey: string): void {
+  const next = { ...getPetDefaultActions(), [petId]: actionKey };
+  localStorage.setItem(LS_PET_DEFAULT_ACTIONS, JSON.stringify(next));
+}
+
 function projectPetPreviewEntries(pet: ProjectPet): Array<[string, FrameAnimation]> {
   return allPreviewAnimationEntries(normalizePreviewAnimations(pet.animations));
 }
@@ -1080,6 +1103,7 @@ function openProjectPetPreview(pet: ProjectPet): void {
 
   const dialog = document.createElement("section");
   dialog.className = "action-preview-dialog";
+  dialog.classList.add("project-action-preview-dialog");
   dialog.setAttribute("role", "dialog");
   dialog.setAttribute("aria-modal", "true");
   dialog.setAttribute("aria-labelledby", "project-action-preview-title");
@@ -1104,8 +1128,35 @@ function openProjectPetPreview(pet: ProjectPet): void {
   const grid = document.createElement("div");
   grid.className = "action-preview-grid";
 
+  const modeBar = document.createElement("div");
+  modeBar.className = "action-preview-modes";
+  modeBar.setAttribute("role", "group");
+  modeBar.setAttribute("aria-label", "动作设置类型");
+  let selectionMode: "cover" | "default" = "cover";
+  const coverMode = document.createElement("button");
+  const defaultMode = document.createElement("button");
+  coverMode.type = defaultMode.type = "button";
+  coverMode.textContent = "封面动作";
+  defaultMode.textContent = "默认动作";
+  modeBar.append(coverMode, defaultMode);
+
   let closed = false;
   let selectedActionKey = petCoverActionKey(pet.id);
+  let selectedDefaultActionKey = petDefaultActionKey(pet.id);
+  const updateSelection = (): void => {
+    const selected = selectionMode === "cover" ? selectedActionKey : selectedDefaultActionKey;
+    subtitle.textContent = `ID: ${pet.id} · 点击动作可设为${selectionMode === "cover" ? "封面" : "默认动作"}`;
+    coverMode.setAttribute("aria-pressed", String(selectionMode === "cover"));
+    defaultMode.setAttribute("aria-pressed", String(selectionMode === "default"));
+    grid.querySelectorAll<HTMLButtonElement>(".action-preview-card.selectable").forEach((card) => {
+      const active = card.dataset.actionKey === selected;
+      card.classList.toggle("selected", active);
+      card.setAttribute("aria-pressed", String(active));
+      card.title = selectionMode === "cover" ? "设为封面动作" : "设为默认动作";
+    });
+  };
+  coverMode.addEventListener("click", () => { selectionMode = "cover"; updateSelection(); });
+  defaultMode.addEventListener("click", () => { selectionMode = "default"; updateSelection(); });
   const close = (): void => {
     if (closed) return;
     closed = true;
@@ -1127,9 +1178,7 @@ function openProjectPetPreview(pet: ProjectPet): void {
     const card = document.createElement("button");
     card.className = "action-preview-card selectable";
     card.type = "button";
-    card.classList.toggle("selected", key === selectedActionKey);
-    card.setAttribute("aria-pressed", String(key === selectedActionKey));
-    card.title = "设为我的桌宠封面动作";
+    card.dataset.actionKey = key;
 
     const stage = document.createElement("div");
     stage.className = "action-preview-stage";
@@ -1142,22 +1191,23 @@ function openProjectPetPreview(pet: ProjectPet): void {
 
     card.append(stage, name, meta);
     card.addEventListener("click", () => {
-      selectedActionKey = key;
-      setPetCoverActionKey(pet.id, key);
-      grid.querySelectorAll<HTMLElement>(".action-preview-card.selected").forEach((item) => {
-        item.classList.remove("selected");
-        item.setAttribute("aria-pressed", "false");
-      });
-      card.classList.add("selected");
-      card.setAttribute("aria-pressed", "true");
-      renderMyPets();
-      setStatus(els.mineStatus, `已将「${pet.displayName}」封面动作设为「${previewActionLabel(key)}」。`);
+      if (selectionMode === "cover") {
+        selectedActionKey = key;
+        setPetCoverActionKey(pet.id, key);
+        renderMyPets();
+      } else {
+        selectedDefaultActionKey = key;
+        setPetDefaultActionKey(pet.id, key);
+      }
+      updateSelection();
+      setStatus(els.mineStatus, `已将「${pet.displayName}」${selectionMode === "cover" ? "封面" : "默认"}动作设为「${previewActionLabel(key)}」。`);
     });
     grid.append(card);
   });
 
+  updateSelection();
   header.append(copy, closeBtn);
-  dialog.append(header, grid);
+  dialog.append(header, modeBar, grid);
   overlay.append(dialog);
   document.body.append(overlay);
   closeBtn.focus();
@@ -2687,6 +2737,17 @@ async function loadSettings(): Promise<void> {
   els.alwaysTopToggle.checked = localStorage.getItem("pet-always-on-top") !== "false";
   els.gravityModeToggle.checked = localStorage.getItem(LS_PET_GRAVITY_ENABLED) !== "false";
   els.keyboardCompanionToggle.checked = localStorage.getItem(LS_KEYBOARD_COMPANION_ENABLED) !== "false";
+  let quietHours = { enabled: false, start: "22:00", end: "08:00" };
+  try {
+    quietHours = { ...quietHours, ...JSON.parse(localStorage.getItem(LS_QUIET_HOURS) || "{}") };
+  } catch {
+    // Keep quiet hours disabled when stored settings are malformed.
+  }
+  els.quietHoursToggle.checked = quietHours.enabled === true;
+  els.quietHoursStart.value = /^\d{2}:\d{2}$/.test(quietHours.start) ? quietHours.start : "22:00";
+  els.quietHoursEnd.value = /^\d{2}:\d{2}$/.test(quietHours.end) ? quietHours.end : "08:00";
+  els.quietHoursStart.disabled = !els.quietHoursToggle.checked;
+  els.quietHoursEnd.disabled = !els.quietHoursToggle.checked;
   const isMultiple = allowMultiplePets();
   for (const radio of els.petInstanceModeRadios) {
     radio.checked = (radio.value === "party" && isMultiple) || (radio.value === "single" && !isMultiple);
@@ -2849,6 +2910,19 @@ els.gravityModeToggle.addEventListener("change", () => {
 els.keyboardCompanionToggle.addEventListener("change", () => {
   localStorage.setItem(LS_KEYBOARD_COMPANION_ENABLED, String(els.keyboardCompanionToggle.checked));
 });
+const saveQuietHours = (): void => {
+  const enabled = els.quietHoursToggle.checked;
+  els.quietHoursStart.disabled = !enabled;
+  els.quietHoursEnd.disabled = !enabled;
+  localStorage.setItem(LS_QUIET_HOURS, JSON.stringify({
+    enabled,
+    start: els.quietHoursStart.value || "22:00",
+    end: els.quietHoursEnd.value || "08:00",
+  }));
+};
+els.quietHoursToggle.addEventListener("change", saveQuietHours);
+els.quietHoursStart.addEventListener("change", saveQuietHours);
+els.quietHoursEnd.addEventListener("change", saveQuietHours);
 [
   els.salaryEnabledToggle,
   els.salaryMonthlyInput,

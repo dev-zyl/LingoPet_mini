@@ -873,6 +873,43 @@ textarea:focus {
   box-shadow: 0 24px 70px rgba(47, 37, 23, 0.28);
 }
 
+.project-action-preview-dialog {
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+
+.action-preview-modes {
+  display: inline-flex;
+  width: max-content;
+  max-width: 100%;
+  padding: 3px;
+  border: 1px solid #dfd1b5;
+  border-radius: 8px;
+  background: #fff6dc;
+}
+
+.action-preview-modes button {
+  min-height: 34px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #6c5c44;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.action-preview-modes button[aria-pressed="true"] {
+  background: #edf6e5;
+  color: #304425;
+  font-weight: 700;
+}
+
+.action-preview-modes button:focus-visible {
+  outline: 2px solid #6ca14f;
+  outline-offset: 1px;
+}
+
 .action-preview-header {
   display: flex;
   align-items: center;
@@ -2456,6 +2493,62 @@ textarea {
   min-width: 190px;
 }
 
+.quiet-hours-controls {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.quiet-hours-controls > label:not(.quiet-hours-toggle) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.quiet-hours-controls input[type="time"] {
+  width: 112px;
+  height: 40px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface-card);
+  color: var(--text);
+  font: inherit;
+}
+
+.quiet-hours-controls input:disabled {
+  opacity: 0.5;
+}
+
+.quiet-hours-toggle {
+  display: inline-flex;
+  min-height: 38px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--surface-card);
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.quiet-hours-toggle:has(input:checked) {
+  border-color: var(--moss);
+  background: var(--moss-soft);
+  color: var(--pine);
+}
+
+.quiet-hours-toggle input {
+  accent-color: var(--moss);
+}
+
 .pet-mode-options {
   flex: 0 1 410px;
   justify-content: flex-end;
@@ -2892,6 +2985,21 @@ textarea {
   .switch-control {
     width: 48px;
     height: 28px;
+  }
+
+  .quiet-hours-row {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .quiet-hours-row > span:first-child {
+    min-width: 0;
+  }
+
+  .quiet-hours-controls {
+    width: 100%;
+    justify-content: flex-start;
+    flex-wrap: wrap;
   }
 
   .switch-control > span::after {

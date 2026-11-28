@@ -313,6 +313,26 @@
               <span class="switch-control"><input id="keyboard-companion-toggle" type="checkbox" /><span
                   aria-hidden="true"></span></span>
             </label>
+            <div class="setting-row quiet-hours-row">
+              <span>
+                <strong>安静时段</strong>
+                <small>暂停自动语录和音效，手动互动与提醒文字不受影响。</small>
+              </span>
+              <div class="quiet-hours-controls">
+                <label class="quiet-hours-toggle" aria-label="启用安静时段">
+                  <input id="quiet-hours-toggle" type="checkbox" />
+                  <span>开启</span>
+                </label>
+                <label>
+                  <span>从</span>
+                  <input id="quiet-hours-start" type="time" value="22:00" />
+                </label>
+                <label>
+                  <span>到</span>
+                  <input id="quiet-hours-end" type="time" value="08:00" />
+                </label>
+              </div>
+            </div>
             <div class="setting-row">
               <span>
                 <strong>桌宠模式</strong>

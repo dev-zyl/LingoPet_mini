@@ -83,6 +83,9 @@ const LS_PET_VOLUME = "pet-volume";
 const LS_SPEECH_BUBBLE_STYLE = "pet_speech_bubble_style";
 const LS_PET_GRAVITY_ENABLED = "pet_gravity_enabled";
 const LS_KEYBOARD_COMPANION_ENABLED = "pet_keyboard_companion_enabled";
+const LS_QUIET_HOURS = "pet_quiet_hours";
+const LS_PET_DEFAULT_ACTIONS = "pet_default_actions";
+let activePetManifest: PetManifest | null = null;
 const SPEECH_BUBBLE_STYLE_IDS = new Set(["1", "2", "3", "5", "6", "7", "8", "9"]);
 
 const sfx = {
@@ -112,7 +115,33 @@ function isPetGravityEnabled(): boolean {
   return localStorage.getItem(LS_PET_GRAVITY_ENABLED) !== "false";
 }
 
+function isQuietHours(now = new Date()): boolean {
+  try {
+    const settings = JSON.parse(localStorage.getItem(LS_QUIET_HOURS) || "null") as {
+      enabled?: boolean;
+      start?: string;
+      end?: string;
+    } | null;
+    if (!settings?.enabled) return false;
+    const toMinutes = (value: string | undefined): number | null => {
+      const match = /^(\d{2}):(\d{2})$/.exec(value || "");
+      if (!match) return null;
+      const hours = Number(match[1]);
+      const minutes = Number(match[2]);
+      return hours < 24 && minutes < 60 ? hours * 60 + minutes : null;
+    };
+    const start = toMinutes(settings.start);
+    const end = toMinutes(settings.end);
+    if (start === null || end === null || start === end) return false;
+    const current = now.getHours() * 60 + now.getMinutes();
+    return start < end ? current >= start && current < end : current >= start || current < end;
+  } catch {
+    return false;
+  }
+}
+
 function playSound(type: keyof typeof sfx): void {
+  if (isQuietHours()) return;
   const audio = sfx[type];
   audio.currentTime = 0;
   audio.play().catch((e) => console.warn("Audio play failed:", e));
@@ -2486,6 +2515,7 @@ function setupManagerSettingsSync(): void {
     if (!shouldReloadPrimaryPet && !shouldReloadEditedAssets) return;
 
     void loadPetAssets().then(({ spritesheetUrl, manifest }) => {
+      activePetManifest = manifest;
       const atlas = atlasFromManifest(manifest);
       const fullUrl = `${spritesheetUrl}${spritesheetUrl.includes("?") ? "&" : "?"}v=${Date.now()}`;
       const engine = (window as any).__petEngine as PetEngine | undefined;
@@ -2998,6 +3028,7 @@ function setupTodoPanel(): void {
 }
 
 function fetchHitokoto(): void {
+  if (isQuietHours()) return;
   fetch("https://v1.hitokoto.cn")
     .then((r) => r.json())
     .then((data) => {
@@ -3012,6 +3043,22 @@ function activeModeAnimationState(engine: PetEngine): string | null {
   if (isFocusMode) return engine.hasState("focus") ? "focus" : "review";
   if (isMusicRhythmMode && engine.hasState("music")) return "music";
   return null;
+}
+
+let tapResponseTimerId: number | null = null;
+
+function triggerTapResponse(engine: PetEngine): void {
+  if (isExiting || isRecallAnimating || isFocusMode || isMeritMode || isMusicRhythmMode) return;
+  const tapState = ["tap", "touch", "pat", "petted", "happy", "waving"].find((state) => engine.hasState(state));
+  if (!tapState) return;
+  engine.applyState(tapState);
+  if (tapResponseTimerId !== null) window.clearTimeout(tapResponseTimerId);
+  tapResponseTimerId = window.setTimeout(() => {
+    tapResponseTimerId = null;
+    if (engine.currentState === tapState && !isExiting) {
+      engine.applyState(activeModeAnimationState(engine) ?? "idle");
+    }
+  }, 1250);
 }
 
 function forceEndDrag(engine: PetEngine, container: HTMLElement): void {
@@ -4416,6 +4463,7 @@ async function setupDrag(engine: PetEngine): Promise<void> {
         showSpeech("嘘，专心工作...", 2000);
       } else {
         spawnParticles(e.clientX, e.clientY);
+        triggerTapResponse(engine);
         fetchHitokoto();
       }
     }
@@ -4434,6 +4482,15 @@ function atlasFromManifest(manifest: PetManifest | null): PetAtlas {
     ...CODEX_ATLAS.animations,
     ...(manifest?.animations || {}),
   };
+  try {
+    const saved = JSON.parse(localStorage.getItem(LS_PET_DEFAULT_ACTIONS) || "{}") as Record<string, unknown>;
+    const selected = saved?.[manifest?.id || DEFAULT_PRIMARY_PET_ID];
+    if (typeof selected === "string" && selected !== "idle" && animations[selected]) {
+      animations.idle = animations[selected];
+    }
+  } catch {
+    // Invalid preferences fall back to the packaged idle animation.
+  }
   const rows = Math.max(
     CODEX_ATLAS.rows,
     ...Object.values(animations).map((animation) => animation.row + 1),
@@ -5057,7 +5114,7 @@ function setupVolumePanel(): void {
     if (event.key === LS_PET_EXTERNAL_SPEECH && event.newValue) {
       try {
         const payload = JSON.parse(event.newValue) as { text?: string; durationMs?: number };
-        if (payload.text) showSpeech(payload.text, payload.durationMs || 6000, false);
+        if (payload.text && !isQuietHours()) showSpeech(payload.text, payload.durationMs || 6000, false);
       } catch (error) {
         console.warn("Invalid external speech payload:", error);
       }
@@ -5095,6 +5152,9 @@ async function main(): Promise<void> {
   localStorage.setItem(LS_MERIT_ENABLED, "false");
   applySpeechBubbleStyle();
   window.addEventListener("storage", (event) => {
+    if (event.key === LS_QUIET_HOURS && isQuietHours()) {
+      (Object.keys(sfx) as Array<keyof typeof sfx>).forEach(stopSound);
+    }
     if (event.key === LS_SPEECH_BUBBLE_STYLE) {
       applySpeechBubbleStyle();
       const styleNameMap: Record<string, string> = {
@@ -5119,14 +5179,20 @@ async function main(): Promise<void> {
   }
 
   const { spritesheetUrl, manifest } = await loadPetAssets();
+  activePetManifest = manifest;
   const engine = new PetEngine(spriteEl, atlasFromManifest(manifest), spritesheetUrl);
   (window as any).__petEngine = engine;
+  window.addEventListener("storage", (event) => {
+    if (event.key === LS_PET_DEFAULT_ACTIONS) engine.setAtlas(atlasFromManifest(activePetManifest));
+  });
   
   await applyPetSizeScale();
 
   // Boot ceremony: wave then idle, with speech bubble
   engine.applyState("waving");
-  void checkSpecialDayAndTime().then((text) => showSpeech(text, 5000));
+  void checkSpecialDayAndTime().then((text) => {
+    if (!isQuietHours()) showSpeech(text, 5000);
+  });
   setTimeout(() => {
     if (!isExiting) engine.applyState("idle");
   }, 5000);

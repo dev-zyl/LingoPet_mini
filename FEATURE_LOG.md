@@ -192,3 +192,13 @@
 - Affected area: Pet speech and Codex integration.
 - Completed behavior: Removed AI-generated dialogue, persona/API configuration, API-key keyring commands, and Codex status/process monitoring. Pet clicks continue to show lightweight Hitokoto quotes; keyboard companionship and other local pet features remain.
 - Verification: `npm run build`; `cargo check`.
+
+- Date: 2026-11-26
+- Affected area: Tap interaction and quiet hours.
+- Completed behavior: Pet taps now play the pet package's tap/touch/pat/happy animation when available, falling back to waving and then the active mode/idle state. Added configurable cross-midnight quiet hours that suppress ambient quotes and sound effects while preserving manual actions and reminder text.
+- Verification: `npm test` (13 tests); `npm run build`; `git diff --check`.
+
+- Date: 2026-11-26
+- Affected area: Per-pet default animation.
+- Completed behavior: The local pet action preview now switches between cover and default-action selection. Each pet's default animation replaces only the idle visuals, and running pet windows update when the preference changes.
+- Verification: `npm run build`; `npm test` (13 tests); `git diff --check`.
