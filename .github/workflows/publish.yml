@@ -102,11 +102,14 @@ jobs:
               ;;
           esac
 
-          SOURCE_PATH="$(find src-tauri/target -name "$SOURCE_NAME" -type f | head -n 1)"
-          SIG_PATH="$(find src-tauri/target -name "$SOURCE_NAME.sig" -type f | head -n 1)"
+          SEARCH_DIR="src-tauri/target/${MATRIX_TARGET}"
+          [ -d "$SEARCH_DIR" ] || SEARCH_DIR="src-tauri/target"
+
+          SOURCE_PATH="$(find "$SEARCH_DIR" \( -name "$SOURCE_NAME" -o -name "LingoPet.app.tar.gz" \) -type f | head -n 1)"
+          SIG_PATH="$(find "$SEARCH_DIR" \( -name "${SOURCE_NAME}.sig" -o -name "LingoPet.app.tar.gz.sig" \) -type f | head -n 1)"
 
           if [ -z "$SOURCE_PATH" ] || [ -z "$SIG_PATH" ]; then
-            echo "::error::Missing macOS updater artifact or signature for $SOURCE_NAME"
+            echo "::error::Missing macOS updater artifact or signature in $SEARCH_DIR (expected $SOURCE_NAME or LingoPet.app.tar.gz)"
             exit 1
           fi
 
